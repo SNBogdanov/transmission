@@ -1309,6 +1309,16 @@ void tr_peerMgrFree(tr_peerMgr* manager)
     delete manager;
 }
 
+void tr_peerMgrGotBlock(tr_torrent* const tor, tr_block_index_t const block)
+{
+    TR_ASSERT(tr_isTorrent(tor));
+
+    if (auto* const swarm = tor->swarm; swarm != nullptr)
+    {
+        swarm->got_block(tor, block);
+    }
+}
+
 // ---
 
 /**

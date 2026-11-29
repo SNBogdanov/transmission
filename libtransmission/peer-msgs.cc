@@ -2096,12 +2096,13 @@ tr_error_code_t tr_peerMsgsImpl::client_got_block(
 
     auto const block_info = tor_.block_info();
     auto event = tr_peer_event::GotBlock(block_info, block);
+    auto const tor_id = tor_.id();
 
     session->local_data.write(
-        tor_.id(),
+        tor_id,
         block_info.byte_span_for_block(block),
         std::move(block_data),
-        [session = session, weak = weak_from_this(), block, block_info, event](
+        [session = session, weak = weak_from_this(), tor_id, block, block_info, event](
             tr_torrent_id_t,
             tr_byte_span_t,
             tr_error const& error)
@@ -2109,11 +2110,21 @@ tr_error_code_t tr_peerMsgsImpl::client_got_block(
             if (error)
             {
                 session->run_in_session_thread(
-                    [weak, block, block_info]()
+                    [weak, block, block_info, error_code = error.code(), error_message = std::string{ error.message() }]()
                     {
                         if (auto msgs = weak.lock())
                         {
                             msgs->active_requests.unset(block);
+
+                            // Make write failures visible: the block goes back
+                            // to the wishlist and is downloaded again, so a
+                            // silent failure looks like wasted traffic.
+                            if (error_code != ECANCELED)
+                            {
+                                logwarn(
+                                    msgs.get(),
+                                    fmt::format("couldn't write block {:d}: {} ({})", block, error_message, error_code));
+                            }
 
                             // The write failed, so this block never made it to
                             // the piece. Hand it back to the wishlist instead
@@ -2125,12 +2136,25 @@ tr_error_code_t tr_peerMsgsImpl::client_got_block(
             }
 
             session->run_in_session_thread(
-                [weak, block, event]()
+                [session, weak, tor_id, block, event]()
                 {
                     if (auto msgs = weak.lock())
                     {
                         msgs->active_requests.unset(block);
                         msgs->publish(event);
+                        return;
+                    }
+
+                    // The block is on disk but the peer that sent it is gone.
+                    // Credit it to the torrent anyway: otherwise the wishlist
+                    // keeps treating the block as missing and downloads it
+                    // again. With a slow write queue this can waste most of
+                    // the received data.
+                    auto const lock = session->unique_lock();
+                    if (auto* const tor = session->torrents().get(tor_id); tor != nullptr)
+                    {
+                        tr_peerMgrGotBlock(tor, block);
+                        tor->on_block_received(block);
                     }
                 });
         });

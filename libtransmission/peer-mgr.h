@@ -739,6 +739,12 @@ enum : uint8_t
 
 void tr_peerMgrAddTorrent(tr_peerMgr* manager, struct tr_torrent* tor);
 
+// A block was written to disk by a peer that has since disconnected, so its
+// GotBlock event can no longer be delivered through that peer. Let the swarm
+// drop the block from the wishlist before crediting it to the torrent;
+// otherwise the block stays "missing" and is downloaded again.
+void tr_peerMgrGotBlock(tr_torrent* tor, tr_block_index_t block);
+
 // return the number of connected peers that have `piece`, or -1 if we already have it
 [[nodiscard]] int8_t tr_peerMgrPieceAvailability(tr_torrent const* tor, tr_piece_index_t piece);
 

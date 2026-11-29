@@ -41,6 +41,11 @@
 
 ### Fixed
 
+- Blocks whose asynchronous write finishes after the sending peer has
+  disconnected are now credited to the torrent. Previously the completion event
+  was dropped with the peer, so the daemon kept re-downloading data that was
+  already on disk; a slow write queue could waste most of the incoming traffic
+  (one torrent downloaded ~10 GB to keep ~1 GB).
 - A completed torrent whose wanted files are no longer in the incomplete or
   download directory is not retried for a completion move on every start. The
   move is skipped with a warning instead of failing with a misleading
