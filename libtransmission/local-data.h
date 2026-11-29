@@ -46,6 +46,13 @@ public:
     // requesting more blocks until the queue drains.
     static constexpr uint64_t MaxPendingWriteBytesPerTorrent = 64U * 1024U * 1024U;
 
+    // Stop asking for new blocks once this much data is waiting to be written.
+    // Requests already in flight keep arriving and a slow disk (ZFS with
+    // read-modify-write, spinning media) drains the queue slowly, so the hard
+    // cap is too late to start throttling: blocks would be rejected with
+    // EAGAIN and downloaded again.
+    static constexpr uint64_t WriteBackpressureStartBytes = MaxPendingWriteBytesPerTorrent / 2;
+
     using OnRead = std::function<
         void(tr_torrent_id_t, tr_byte_span_t byte_span, tr_error const& error, std::unique_ptr<BlockData> data)>;
 

@@ -2320,7 +2320,7 @@ void tr_peerMsgsImpl::maybe_send_block_requests()
         return;
     }
 
-    if (session->local_data.pending_write_bytes(tor_.id()) >= tr::LocalData::MaxPendingWriteBytesPerTorrent)
+    if (tor_.is_write_backpressured())
     {
         return;
     }
@@ -2538,7 +2538,7 @@ size_t tr_peerMsgsImpl::max_available_reqs() const
         return 0;
     }
 
-    if (session->local_data.pending_write_bytes(tor_.id()) >= tr::LocalData::MaxPendingWriteBytesPerTorrent)
+    if (tor_.is_write_backpressured())
     {
         return 0;
     }
@@ -2568,9 +2568,15 @@ size_t tr_peerMsgsImpl::max_available_reqs() const
     size_t const estimated_blocks_in_period = (rate.base_quantity() * Seconds) / tr_block_info::BlockSize;
     auto const ceil = peer_reqq_.value_or(PeerReqQDefault);
 
+    // Do not hand out more blocks than the write queue can still accept:
+    // everything requested here is expected to arrive before the queue drains.
+    auto const pending = session->local_data.pending_write_bytes(tor_.id());
+    auto const headroom_blocks = static_cast<size_t>(
+        (tr::LocalData::WriteBackpressureStartBytes - pending) / tr_block_info::BlockSize);
+
     // - Don't use std::clamp as `ceil` can be smaller than `Floor`
     // - Peer-supplied ReqQ should take the highest priority
-    return std::min(ceil, std::max(estimated_blocks_in_period, Floor));
+    return std::min({ ceil, std::max(estimated_blocks_in_period, Floor), headroom_blocks });
 }
 
 } // namespace

@@ -15,6 +15,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -1495,6 +1496,11 @@ private:
     void on_have_all_metainfo();
     void on_piece_completed(tr_piece_index_t piece);
     void on_piece_failed(tr_piece_index_t piece);
+    void on_piece_tested(tr_piece_index_t piece, tr_error const& error, std::optional<tr_sha1_digest_t> hash);
+    [[nodiscard]] tr::LocalData::OnTest make_piece_test_callback();
+
+    // Re-run piece tests that were deferred because a script held the data lock.
+    void retry_pending_piece_tests();
     void on_file_completed(tr_file_index_t file);
     void on_tracker_response(tr_tracker_event const* event);
 
@@ -1628,6 +1634,10 @@ private:
     bool script_on_done_pending_ = false;
     bool script_running_ = false;
     uint32_t data_lock_count_ = 0;
+
+    // Pieces whose verification was skipped because the data was locked by a
+    // script; retried once per second by the session timer.
+    std::set<tr_piece_index_t> pieces_pending_test_;
 
     bool finished_seeding_by_idle_ = false;
 

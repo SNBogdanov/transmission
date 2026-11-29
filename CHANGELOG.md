@@ -41,6 +41,16 @@
 
 ### Fixed
 
+- Block requests are throttled once half of the per-torrent write queue is
+  pending (32 MiB of the 64 MiB cap), and each peer's request window is capped
+  by the queue's remaining headroom. Previously the daemon kept requesting
+  until the queue was completely full, so on slow storage the extra blocks were
+  rejected with `EAGAIN`, downloaded again, and the same data was written over
+  and over.
+- Piece verification that runs while a script holds the torrent's data lock is
+  retried once per second instead of leaving the torrent with a local error such
+  as `Couldn't verify piece #494: Device or resource busy (16)`. This used to
+  happen whenever a torrent finished while its done script was running.
 - Blocks whose asynchronous write finishes after the sending peer has
   disconnected are now credited to the torrent. Previously the completion event
   was dropped with the peer, so the daemon kept re-downloading data that was

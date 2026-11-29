@@ -2189,7 +2189,7 @@ void tr_torrentStartNow(tr_torrent* tor)
 
 bool tr_torrent::is_write_backpressured() const
 {
-    return session != nullptr && session->local_data.pending_write_bytes(id()) >= tr::LocalData::MaxPendingWriteBytesPerTorrent;
+    return session != nullptr && session->local_data.pending_write_bytes(id()) >= tr::LocalData::WriteBackpressureStartBytes;
 }
 
 void tr_torrent::lock_data()
@@ -3041,50 +3041,7 @@ void tr_torrent::on_block_received(tr_block_index_t const block)
 
     completion_.add_block(block);
 
-    auto const on_tested = [session = this->session](
-                               tr_torrent_id_t tor_id,
-                               tr_piece_index_t piece,
-                               tr_error const& error,
-                               std::optional<tr_sha1_digest_t> hash)
-    {
-        session->run_in_session_thread(
-            [session, tor_id, piece, error, hash = std::move(hash)]()
-            {
-                if (auto* const tor = session->torrents().get(tor_id))
-                {
-                    if (error)
-                    {
-                        if (error.code() == ECANCELED)
-                        {
-                            return;
-                        }
-
-                        if (error.code() == ENOENT)
-                        {
-                            tor->on_piece_failed(piece);
-                            return;
-                        }
-
-                        tor->error().set_local_error(
-                            fmt::format(
-                                fmt::runtime(_("Couldn't verify piece #{piece}: {error} ({error_code})")),
-                                fmt::arg("piece", piece),
-                                fmt::arg("error", error.message()),
-                                fmt::arg("error_code", error.code())));
-                        return;
-                    }
-
-                    if (hash == tor->piece_hash(piece))
-                    {
-                        tor->on_piece_completed(piece);
-                    }
-                    else
-                    {
-                        tor->on_piece_failed(piece);
-                    }
-                }
-            });
-    };
+    auto const on_tested = make_piece_test_callback();
 
     auto const block_loc = this->block_loc(block);
     auto const first_piece = block_loc.piece;
@@ -3095,6 +3052,89 @@ void tr_torrent::on_block_received(tr_block_index_t const block)
         {
             session->local_data.test_piece(id(), piece, on_tested);
         }
+    }
+}
+
+tr::LocalData::OnTest tr_torrent::make_piece_test_callback()
+{
+    return [session = this->session](
+               tr_torrent_id_t tor_id,
+               tr_piece_index_t piece,
+               tr_error const& error,
+               std::optional<tr_sha1_digest_t> hash)
+    {
+        session->run_in_session_thread(
+            [session, tor_id, piece, error, hash = std::move(hash)]()
+            {
+                if (auto* const tor = session->torrents().get(tor_id); tor != nullptr)
+                {
+                    tor->on_piece_tested(piece, error, hash);
+                }
+            });
+    };
+}
+
+void tr_torrent::on_piece_tested(
+    tr_piece_index_t const piece,
+    tr_error const& error,
+    std::optional<tr_sha1_digest_t> const hash)
+{
+    TR_ASSERT(session->am_in_session_thread());
+
+    if (error)
+    {
+        if (error.code() == ECANCELED)
+        {
+            return;
+        }
+
+        if (error.code() == EBUSY)
+        {
+            // A script holds the torrent's data lock right now. Test the piece
+            // again once the lock is gone instead of reporting an error.
+            pieces_pending_test_.insert(piece);
+            return;
+        }
+
+        if (error.code() == ENOENT)
+        {
+            on_piece_failed(piece);
+            return;
+        }
+
+        error_.set_local_error(
+            fmt::format(
+                fmt::runtime(_("Couldn't verify piece #{piece}: {error} ({error_code})")),
+                fmt::arg("piece", piece),
+                fmt::arg("error", error.message()),
+                fmt::arg("error_code", error.code())));
+        return;
+    }
+
+    if (hash == piece_hash(piece))
+    {
+        on_piece_completed(piece);
+    }
+    else
+    {
+        on_piece_failed(piece);
+    }
+}
+
+void tr_torrent::retry_pending_piece_tests()
+{
+    TR_ASSERT(session->am_in_session_thread());
+
+    if (std::empty(pieces_pending_test_) || is_data_locked())
+    {
+        return;
+    }
+
+    auto const pending = std::exchange(pieces_pending_test_, std::set<tr_piece_index_t>{});
+    auto const on_tested = make_piece_test_callback();
+    for (auto const piece : pending)
+    {
+        session->local_data.test_piece(id(), piece, on_tested);
     }
 }
 

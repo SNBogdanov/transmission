@@ -651,6 +651,13 @@ void tr_session::on_now_timer()
     tr_timeUpdate(std::chrono::system_clock::to_time_t(now));
     alt_speeds_.check_scheduler();
     updateFreeSpaceLimits();
+
+    // Verification deferred while a script held a torrent's data lock.
+    for (auto* const tor : torrents())
+    {
+        tor->retry_pending_piece_tests();
+    }
+
     processDoneActionQueue();
 
     // set the timer to kick again right after (10ms after) the next second
