@@ -817,6 +817,8 @@ namespace make_torrent_field_helpers
     case TR_KEY_upload_ratio:
     case TR_KEY_uploaded_ever:
     case TR_KEY_wanted:
+    case TR_KEY_wanted_completed_size:
+    case TR_KEY_wanted_size:
     case TR_KEY_webseeds:
     case TR_KEY_webseeds_ex:
     case TR_KEY_webseeds_sending_to_us:
@@ -1022,6 +1024,10 @@ namespace make_torrent_field_helpers
         return st.uploaded_ever;
     case TR_KEY_wanted:
         return make_file_wanted_vec(tor);
+    case TR_KEY_wanted_completed_size:
+        return tor.wanted_completed_size();
+    case TR_KEY_wanted_size:
+        return tor.wanted_size();
     case TR_KEY_webseeds:
         return make_webseed_vec(tor);
     case TR_KEY_webseeds_ex:
@@ -3002,6 +3008,7 @@ using SessionAccessors = std::pair<SessionGetter, SessionSetter>;
             vec.emplace_back("torrent_set_incomplete_dir/v1");
             vec.emplace_back("topic_name/v1");
             vec.emplace_back("topic_url/v1");
+            vec.emplace_back("wanted_sizes/v1");
             vec.emplace_back("status/v2");
             if (auto* const runner = src.scriptRunner(); runner != nullptr && runner->is_enabled())
             {

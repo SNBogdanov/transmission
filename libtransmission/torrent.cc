@@ -2045,6 +2045,43 @@ std::vector<tr_stat> tr_torrentStat(tr_torrent* const* torrents, size_t n_torren
 
 // ---
 
+uint64_t tr_torrent::wanted_size() const
+{
+    auto total = uint64_t{};
+
+    for (tr_file_index_t i = 0, n = file_count(); i < n; ++i)
+    {
+        if (file_is_wanted(i))
+        {
+            total += file_size(i);
+        }
+    }
+
+    return total;
+}
+
+uint64_t tr_torrent::wanted_completed_size() const
+{
+    if (is_seed())
+    {
+        return wanted_size();
+    }
+
+    auto total = uint64_t{};
+
+    for (tr_file_index_t i = 0, n = file_count(); i < n; ++i)
+    {
+        if (!file_is_wanted(i))
+        {
+            continue;
+        }
+
+        total += completion_.count_has_bytes_in_span(byte_span_for_file(i));
+    }
+
+    return total;
+}
+
 tr_file_view tr_torrentFile(tr_torrent const* tor, tr_file_index_t file)
 {
     tr_return_val_if_fail(tr_isTorrent(tor), {});

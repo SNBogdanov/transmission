@@ -324,6 +324,13 @@ struct tr_torrent
         return completion_.size_when_done();
     }
 
+    // Total size of the wanted files. Unlike size_when_done(), this does not
+    // include data already downloaded into files that are no longer wanted.
+    [[nodiscard]] uint64_t wanted_size() const;
+
+    // Bytes of the wanted files that are already valid.
+    [[nodiscard]] uint64_t wanted_completed_size() const;
+
     [[nodiscard]] auto percent_done() const
     {
         return completion_.percent_done();
