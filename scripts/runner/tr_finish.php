@@ -140,7 +140,7 @@ function scriptDataBase($torrent, string $downloadDir, string $incompleteDir): s
     return '';
 }
 
-function scriptFilesSource(array $files, string $downloadDir, string $incompleteDir): string
+function scriptFilesSource(array $files, string $downloadDir, string $incompleteDir, string $destinationDir = '', string $torrentName = ''): string
 {
     foreach ($files as $file)
     {
@@ -148,13 +148,13 @@ function scriptFilesSource(array $files, string $downloadDir, string $incomplete
         if ($name === '')
             continue;
         $sub = str_replace(['/', '\\'], DIRECTORY_SEPARATOR, $name);
-        foreach ([$downloadDir, $incompleteDir] as $dir)
+        foreach (array_filter([$downloadDir, $incompleteDir, $destinationDir]) as $dir)
         {
-            if ($dir === '')
-                continue;
-            $path = rtrim($dir, '/\\') . DIRECTORY_SEPARATOR . $sub;
-            if (is_file($path) || is_file($path . '.part'))
-                return $dir;
+            foreach (scriptCandidatePaths($dir, $torrentName, $sub) as $path)
+            {
+                if (is_file($path) || is_file($path . '.part'))
+                    return $dir;
+            }
         }
     }
     return '';
@@ -177,6 +177,8 @@ function scriptSpaceAllows($rpc, $torrent, string $dir, $sessArgs, ?string $sour
         );
     $dataAlreadyAtDestination = $name !== '' && (is_dir($dest . $name) || is_file($dest . $name));
     if ($dataAlreadyAtDestination || ($src !== '' && scriptSameVolume($src, $dest)))
+        return true;
+    if ($src === '')
         return true;
 
     $free = $rpc->freeSpace($dir);
@@ -328,6 +330,46 @@ function scriptStagingHasData($rpc, $id, bool $includeParts = true): bool
     return false;
 }
 
+// Remove a torrent and confirm that the daemon really dropped it. A lost
+// torrent-remove request would otherwise leave an imported torrent in the
+// queue with its data already moved away.
+function scriptRpcRemoveWithRetry($rpc, $id, bool $withFiles, int $attempts = 3): bool
+{
+    for ($attempt = 0; $attempt < $attempts; $attempt++)
+    {
+        try
+        {
+            $rpc->remove($id, $withFiles);
+        }
+        catch (Throwable $e)
+        {
+            cprintf("yellow", "torrent-remove failed: " . $e->getMessage() . PHP_EOL);
+        }
+
+        try
+        {
+            $res = $rpc->get(array($id));
+            if ($res !== false)
+            {
+                $torrents = $res->arguments->torrents ?? ($res->torrents ?? null);
+                if (is_object($torrents))
+                    $torrents = get_object_vars($torrents);
+                if (is_array($torrents) && count($torrents) === 0)
+                    return true;
+            }
+        }
+        catch (Throwable $e)
+        {
+            // fall through and retry
+        }
+
+        if ($attempt + 1 < $attempts)
+            usleep(500000);
+    }
+
+    return false;
+}
+
 function scriptRemoveIfAllowed($rpc, $id, bool $withFiles = false): void
 {
     global $removeTorrentAfterScript, $removeTempFilesAfterScript, $removeAllFilesAfterScript;
@@ -335,7 +377,8 @@ function scriptRemoveIfAllowed($rpc, $id, bool $withFiles = false): void
         return;
     if ($removeAllFilesAfterScript)
     {
-        $rpc->remove($id, true);
+        if (!scriptRpcRemoveWithRetry($rpc, $id, true))
+            cprintf("red", "Could not remove torrent [ %4d ] with its files" . PHP_EOL, $id);
         return;
     }
     if (scriptStagingHasData($rpc, $id, !$removeTempFilesAfterScript))
@@ -346,7 +389,302 @@ function scriptRemoveIfAllowed($rpc, $id, bool $withFiles = false): void
     if ($removeTempFilesAfterScript)
         scriptRemoveTempFiles($rpc, $id);
     if ($removeTorrentAfterScript)
-        $rpc->remove($id, false);
+    {
+        if (!scriptRpcRemoveWithRetry($rpc, $id, false))
+            cprintf("red", "Could not remove torrent [ %4d ] from the queue" . PHP_EOL, $id);
+    }
+}
+
+function scriptRemoveEmptySource(string $downloadDir, string $incompleteDir, string $name): void
+{
+    if ($name === '')
+        return;
+    foreach (array_unique(array_filter([$downloadDir, $incompleteDir])) as $dir)
+    {
+        $path = rtrim($dir, '/\\') . DIRECTORY_SEPARATOR . $name;
+        if (is_dir($path))
+            RemoveEmptyDirectories($path);
+    }
+}
+
+function scriptReturnWhisparrLeftovers(string $importDir, string $watchedDir): int
+{
+    if (!is_dir($importDir))
+        return 0;
+    if (!is_dir($watchedDir))
+        @mkdir($watchedDir, 0777, true);
+    if (!is_dir($watchedDir))
+        return 0;
+    $moved = 0;
+    $base = rtrim($importDir, '/\\');
+    $it = new RecursiveIteratorIterator(
+        new RecursiveDirectoryIterator($importDir, FilesystemIterator::SKIP_DOTS),
+        RecursiveIteratorIterator::SELF_FIRST
+    );
+    foreach ($it as $item)
+    {
+        $relative = substr($item->getPathname(), strlen($base) + 1);
+        $target = rtrim($watchedDir, '/\\') . DIRECTORY_SEPARATOR . $relative;
+        if ($item->isDir())
+        {
+            @mkdir($target, 0777, true);
+            continue;
+        }
+        @mkdir(dirname($target), 0777, true);
+        if (moveFile($item->getPathname(), $target, false))
+            $moved++;
+    }
+    RemoveEmptyDirectories($importDir);
+    return $moved;
+}
+
+function scriptRemoveEmptyDestination(string $dir, array &$fulldirs): void
+{
+    if (!is_dir($dir))
+        return;
+    $items = array_values(array_diff(@scandir($dir) ?: [], ['.', '..']));
+    if ($items === ['descript.ion'])
+    {
+        @unlink($dir . DIRECTORY_SEPARATOR . 'descript.ion');
+        $items = [];
+    }
+    if (RemoveEmptyDirectories($dir))
+        unset($fulldirs[$dir]);
+}
+
+function scriptTorrentTopicName($torrent, array $downloadTopics = []): string
+{
+    $hash = strtolower(trim((string) ($torrent->hashString ?? '')));
+    if ($hash !== '' && !empty($downloadTopics[$hash]['name']))
+        return trim((string) $downloadTopics[$hash]['name']);
+
+    $name = torrentTopicName($torrent, (string) ($torrent->comment ?? ''));
+    return $name !== null ? trim($name) : '';
+}
+
+function scriptParseEpisodeMatch($client, string $text, ?string $path = null)
+{
+    $text = trim($text);
+    if ($text === '')
+        return false;
+
+    try
+    {
+        $res = parseEpisode($client, $text, $path);
+        if ($res !== false && isset($res->series) && $res->series !== null
+            && isset($res->episodes) && is_array($res->episodes) && count($res->episodes) > 0)
+            return $res;
+    }
+    catch (Throwable $e)
+    {
+        Logger::warning("Whisparr parse failed", ['text' => $text, 'error' => $e->getMessage()]);
+    }
+    return false;
+}
+
+function scriptParseEpisodeIds($res): array
+{
+    $ids = [];
+    foreach ((array) ($res->episodes ?? []) as $episode)
+    {
+        if (is_object($episode))
+        {
+            $id = $episode->id ?? null;
+            $hasFile = !empty($episode->hasFile);
+        }
+        elseif (is_array($episode))
+        {
+            $id = $episode['id'] ?? null;
+            $hasFile = !empty($episode['hasFile']);
+        }
+        else
+        {
+            $id = null;
+            $hasFile = false;
+        }
+        if ($id !== null && !$hasFile)
+            $ids[] = (int) $id;
+    }
+    return $ids;
+}
+
+function scriptMarkEpisodeViewed($client, string $path, array $file, array &$marked): void
+{
+    if ($client === null || !is_file($path))
+        return;
+    $names = [pathinfo($path, PATHINFO_BASENAME)];
+    $source = (string) ($file['name'] ?? '');
+    if ($source !== '')
+        $names[] = pathinfo($source, PATHINFO_BASENAME);
+    foreach (array_unique($names) as $name)
+    {
+        $res = scriptParseEpisodeMatch($client, $name, $path);
+        if ($res === false)
+            continue;
+        $ids = array_values(array_diff(scriptParseEpisodeIds($res), $marked));
+        if ($ids === [])
+            return;
+        try
+        {
+            $client->setEpisodesViewed($ids, true);
+        }
+        catch (Throwable $e)
+        {
+            Logger::warning("Whisparr mark viewed failed", ['file' => $name, 'error' => $e->getMessage()]);
+            return;
+        }
+        foreach ($ids as $id)
+            $marked[] = $id;
+        cprintf("light_green", "Marked %d episode(s) viewed: %s" . PHP_EOL, count($ids), $name);
+        return;
+    }
+}
+
+function scriptMarkTorrentEpisodesViewed($client, $torrent, array $files, string $destinationDir, string $topicName = ''): int
+{
+    $episodeIds = [];
+    $sources = [];
+
+    $mediaCount = 0;
+    foreach ($files as $file)
+    {
+        if (!empty($file['wanted']) && preg_match(AdvancedRecursiveDirectoryIterator::mediaMask, (string) ($file['name'] ?? '')) === 1)
+            $mediaCount++;
+    }
+
+    $names = [];
+    if ($mediaCount <= 1)
+    {
+        if ($topicName !== '')
+            $names[] = $topicName;
+        $torrentName = trim((string) ($torrent->name ?? ''));
+        if ($torrentName !== '' && strcasecmp($torrentName, $topicName) !== 0)
+            $names[] = $torrentName;
+    }
+
+    foreach ($names as $name)
+    {
+        // Пак/сборник по названию не даст одного эпизода — разбираем его файлы.
+        if (isPackTitle($name))
+            continue;
+        $res = scriptParseEpisodeMatch($client, $name);
+        if ($res === false)
+            continue;
+        $ids = scriptParseEpisodeIds($res);
+        if ($ids === [])
+            continue;
+        $episodeIds = array_merge($episodeIds, $ids);
+        $sources[] = $name;
+        cprintf("light_green", "Whisparr parse recognized \"%s\": %s" . PHP_EOL, $name, printEpisode($res, true));
+    }
+
+    $base = rtrim($destinationDir, '/\\') . DIRECTORY_SEPARATOR;
+    foreach ($files as $file)
+    {
+        if (empty($file['wanted']))
+            continue;
+        $relative = (string) ($file['name'] ?? '');
+        if ($relative === '' || preg_match(AdvancedRecursiveDirectoryIterator::mediaMask, $relative) !== 1)
+            continue;
+        $path = '';
+        foreach (array_unique([(string) ($file['niceName'] ?? ''), $relative]) as $candidate)
+        {
+            if ($candidate === '')
+                continue;
+            $candidatePath = $base . str_replace(['/', '\\'], DIRECTORY_SEPARATOR, $candidate);
+            if (is_file($candidatePath))
+            {
+                $path = $candidatePath;
+                break;
+            }
+        }
+        $text = pathinfo($relative, PATHINFO_BASENAME);
+        $res = scriptParseEpisodeMatch($client, $text, $path !== '' ? $path : null);
+        if ($res === false)
+            continue;
+        $ids = scriptParseEpisodeIds($res);
+        if ($ids === [])
+            continue;
+        $episodeIds = array_merge($episodeIds, $ids);
+        $sources[] = $text;
+        cprintf("light_green", "Whisparr parse recognized file \"%s\": %s" . PHP_EOL, $text, printEpisode($res, true));
+    }
+
+    $episodeIds = array_values(array_unique(array_filter(array_map('intval', $episodeIds))));
+    if ($episodeIds === [])
+        return 0;
+
+    $client->setEpisodesViewed($episodeIds, true);
+    cprintf("light_green", "Marked %d episode(s) viewed in Whisparr [ %4d ] %s" . PHP_EOL, count($episodeIds), (int) ($torrent->id ?? 0), (string) ($torrent->name ?? ''));
+    Logger::log("Whisparr fallback marked episodes viewed", [
+        'torrent' => (string) ($torrent->name ?? ''),
+        'episodeIds' => $episodeIds,
+        'sources' => $sources,
+    ]);
+    return count($episodeIds);
+}
+
+function scriptTryWhisparrViewedFallback($client, $torrent, array $files, string $destinationDir, string $topicName, int $importedCount, int $failedCount): bool
+{
+    cprintf("yellow", "Whisparr import incomplete for [ %4d ] %s (imported: %d, failed: %d); trying parse/viewed fallback" . PHP_EOL,
+        (int) ($torrent->id ?? 0), (string) ($torrent->name ?? ''), $importedCount, $failedCount);
+
+    try
+    {
+        $count = scriptMarkTorrentEpisodesViewed($client, $torrent, $files, $destinationDir, $topicName);
+    }
+    catch (Throwable $e)
+    {
+        Logger::warning("Whisparr viewed fallback failed", [
+            'torrent' => (string) ($torrent->name ?? ''),
+            'error' => $e->getMessage(),
+        ]);
+        $count = 0;
+    }
+
+    if ($count <= 0)
+    {
+        cprintf("light_red", "Whisparr parse fallback found no episodes for [ %4d ] %s" . PHP_EOL, (int) ($torrent->id ?? 0), (string) ($torrent->name ?? ''));
+        return false;
+    }
+    return true;
+}
+
+// Tell the daemon that the data now lives in $destinationDir. The call is
+// retried and verified through torrent-get, because a lost request would leave
+// the torrent pointing at a directory the script has already emptied.
+function scriptRpcMoveLocation($rpc, $id, string $destinationDir, int $attempts = 3): bool
+{
+    $expected = rtrim(str_replace('\\', '/', $destinationDir), '/');
+
+    for ($attempt = 0; $attempt < $attempts; $attempt++)
+    {
+        try
+        {
+            $rpc->move($id, $destinationDir, false);
+        }
+        catch (Throwable $e)
+        {
+            cprintf("yellow", "torrent-set location failed: " . $e->getMessage() . PHP_EOL);
+        }
+
+        try
+        {
+            $res = $rpc->get(array($id), array('downloadDir'));
+            $dir = $res->arguments->torrents[0]->downloadDir ?? null;
+            if (is_string($dir) && rtrim(str_replace('\\', '/', $dir), '/') === $expected)
+                return true;
+        }
+        catch (Throwable $e)
+        {
+            // fall through and retry
+        }
+
+        if ($attempt + 1 < $attempts)
+            usleep(500000);
+    }
+
+    return false;
 }
 
 function scriptMoveRoot($rpc, $torrent, string $downloadDir, string $incompleteDir, string $destinationDir, bool $movePartials): bool
@@ -379,11 +717,22 @@ function scriptMoveRoot($rpc, $torrent, string $downloadDir, string $incompleteD
     $src = $srcBase . DIRECTORY_SEPARATOR . $name;
     $dst = $destinationDir . DIRECTORY_SEPARATOR . $name;
 
+    // Fast path: a rename on the same filesystem.
     if ($movePartials && @rename($src, $dst))
     {
-        $rpc->move($torrent->id, $destinationDir, false);
-        return true;
+        if (scriptRpcMoveLocation($rpc, $torrent->id, $destinationDir))
+            return true;
+
+        // The daemon still points at the source, so put the data back.
+        if (!@rename($dst, $src))
+            cprintf("red", "Could not move data back from '%s' to '%s'" . PHP_EOL, $dst, $src);
+        return false;
     }
+
+    // Copy phase. The source is kept intact until the daemon has been told
+    // about the new location: if anything fails in between, the torrent still
+    // has its data where the daemon expects it.
+    $copied = array();
 
     if (is_file($src))
     {
@@ -392,11 +741,10 @@ function scriptMoveRoot($rpc, $torrent, string $downloadDir, string $incompleteD
         @mkdir(dirname($dst), 0777, true);
         if (!@copy($src, $dst))
             return false;
-        @unlink($src);
+        $copied[] = $src;
     }
     elseif (is_dir($src))
     {
-        $movedAny = false;
         $it = new RecursiveIteratorIterator(
             new RecursiveDirectoryIterator($src, FilesystemIterator::SKIP_DOTS),
             RecursiveIteratorIterator::SELF_FIRST
@@ -415,12 +763,19 @@ function scriptMoveRoot($rpc, $torrent, string $downloadDir, string $incompleteD
             {
                 @mkdir(dirname($target), 0777, true);
                 if (!@copy($item->getPathname(), $target))
+                {
+                    cprintf(
+                        "red",
+                        "Could not copy '%s' to '%s'; keeping the source data" . PHP_EOL,
+                        $item->getPathname(),
+                        $target
+                    );
                     return false;
-                @unlink($item->getPathname());
-                $movedAny = true;
+                }
+                $copied[] = $item->getPathname();
             }
         }
-        if (!$movedAny)
+        if ($copied === array())
             return false;
     }
     else
@@ -428,9 +783,44 @@ function scriptMoveRoot($rpc, $torrent, string $downloadDir, string $incompleteD
         return false;
     }
 
-    $rpc->move($torrent->id, $destinationDir, false);
+    if (!scriptRpcMoveLocation($rpc, $torrent->id, $destinationDir))
+    {
+        cprintf("red", "torrent-set location failed; keeping the source data in '%s'" . PHP_EOL, $src);
+        return false;
+    }
+
+    // The daemon knows the destination now, so the source copy may go away.
+    foreach ($copied as $path)
+        @unlink($path);
+
+    if (is_dir($src))
+        RemoveEmptyDirectories($src);
+
     return true;
 }
+// Whisparr sometimes reports a failed manual import and still takes the files
+// through its own queue a few seconds later. When every file the script moved
+// has left the staging directory, the import really happened and the torrent
+// must be removed instead of being kept with no data.
+function scriptWhisparrTookFiles(array $movedPairs, int $waitAttempts = 3, int $sleepSeconds = 5): bool
+{
+    if ($movedPairs === array())
+        return false;
+
+    for ($attempt = 0; $attempt < $waitAttempts; $attempt++)
+    {
+        if ($attempt > 0)
+            sleep($sleepSeconds);
+        foreach ($movedPairs as $pair)
+        {
+            if (isFile($pair[1]))
+                return false;
+        }
+    }
+
+    return true;
+}
+
 $qbHosts = ['samsung-pc', 'sergeybo02', 'transmission'];
 $client = getWhisparr();
 
@@ -521,7 +911,7 @@ if ($rpc->connected)
     $removeAllFilesAfterScript = $sessArgs->script_torrent_done_remove_all_files_enabled ?? false;
     $forceFinish = $sessArgs->force_finish_partial_files_enabled ?? false;
     $scriptSpaceBlocked = [];
-    $fields1 = array('id', 'name', 'status', 'downloadDir', 'incomplete_dir', 'labels', 'hashString', 'comment', 'totalSize');
+    $fields1 = array('id', 'name', 'status', 'downloadDir', 'incomplete_dir', 'labels', 'hashString', 'comment', 'topic_name', 'topic_url', 'totalSize');
     $fields = array('id', 'name', 'files', 'fileStats', 'wanted');
     $res = $rpc->get($par->ids, $fields1);
     if (TransmissionRPC::check_result($res, 'torrents'))
@@ -534,16 +924,16 @@ if ($rpc->connected)
         {
             $hashKey = strtolower((string) ($torrent->hashString ?? ''));
             $torrentComment = (string) ($torrent->comment ?? '');
-            $commentName = torrentCommentName($torrentComment);
-            $commentUrl = torrentCommentUrl($torrentComment);
+            $commentName = torrentTopicName($torrent, $torrentComment);
+            $commentUrl = torrentTopicUrl($torrent, $torrentComment);
             $downloadTopic = $hashKey !== '' ? ($downloadTopics[$hashKey] ?? null) : null;
-            if ($downloadTopic === null && $commentName !== null)
+            if ($commentName !== null)
             {
-                $downloadTopic = ['name' => $commentName, 'url' => $commentUrl];
+                $downloadTopic = ['name' => $commentName, 'url' => (string) ($commentUrl ?? '')];
                 if ($hashKey !== '')
                     $downloadTopics[$hashKey] = $downloadTopic;
             }
-            if ($downloadTopic === null && $commentUrl !== '' && str_contains($commentUrl, 'http'))
+            if ($downloadTopic === null && $commentUrl !== null && $commentUrl !== '' && str_contains($commentUrl, 'http'))
             {
                 if (!$namesReady)
                 {
@@ -556,17 +946,27 @@ if ($rpc->connected)
                     if ($hashKey !== '')
                         $downloadTopics[$hashKey] = $downloadTopic;
                     if (!empty($downloadTopic['name']))
-                        saveDownloadTopic($hashKey, (string) $downloadTopic['name'], (string) ($downloadTopic['url'] ?? ''));
+                        saveDownloadTopic($hashKey, (string) $downloadTopic['name'], (string) ($downloadTopic['topic_url'] ?? $downloadTopic['url'] ?? ''));
                 }
             }
             if (is_array($downloadTopic))
             {
+                $topicName = (string) ($downloadTopic['name'] ?? '');
+                $topicPack = isTorrentPack($torrent, (isset($torrent->labels) && is_array($torrent->labels)) ? $torrent->labels : [])
+                    || isPackTitle($topicName)
+                    || isPackTitle((string) $torrent->name);
+                if (!$topicPack)
+                {
+                    $filesRes0 = $rpc->get($torrent->id, ['files']);
+                    if (TransmissionRPC::check_result($filesRes0, 'torrents'))
+                        $topicPack = torrentMediaCount($filesRes0->arguments->torrents[0]->files ?? []) > 1;
+                }
                 $recognized = (string) ($downloadTopic['Whisparr'] ?? '');
-                if ($recognized === '' && !empty($downloadTopic['name']) && $client !== null)
+                if ($recognized === '' && !$topicPack && $topicName !== '' && $client !== null)
                 {
                     try
                     {
-                        $parsedTopic = parseEpisode($client, (string) $downloadTopic['name']);
+                        $parsedTopic = parseEpisode($client, $topicName);
                         if ($parsedTopic !== false && isset($parsedTopic->series))
                             $recognized = printEpisode($parsedTopic, true);
                     }
@@ -575,7 +975,27 @@ if ($rpc->connected)
                         Logger::warning("Cannot parse saved topic via Whisparr", ['torrent' => $torrent->name, 'error' => $e->getMessage()]);
                     }
                 }
-                if ($recognized !== '' && $recognized !== 'Skip' && strcasecmp($recognized, (string) $torrent->name) !== 0)
+                if ($topicPack)
+                {
+                    // Пак никогда не переименовываем в один эпизод.
+                    $packName = packTorrentName($torrent, $topicName);
+                    if ($packName !== ''
+                        && (isPackTitle($packName) || isPackTitle((string) $torrent->name))
+                        && strcasecmp($packName, (string) $torrent->name) !== 0)
+                    {
+                        $renamed = $rpc->rename($torrent->id, (string) $torrent->name, $packName);
+                        if (TransmissionRPC::check_result($renamed))
+                        {
+                            cprintf("light_green", "Renamed pack torrent [ %4d ] %s -> %s" . PHP_EOL, $torrent->id, $torrent->name, $packName);
+                            $torrent->name = $packName;
+                        }
+                        else
+                        {
+                            Logger::warning("Cannot rename pack torrent", ['torrent' => $torrent->name, 'pack' => $packName]);
+                        }
+                    }
+                }
+                elseif ($recognized !== '' && $recognized !== 'Skip' && strcasecmp($recognized, (string) $torrent->name) !== 0)
                 {
                     $filesRes = $rpc->get($torrent->id, ['files']);
                     if (TransmissionRPC::check_result($filesRes, 'torrents'))
@@ -1004,6 +1424,28 @@ if ($rpc->connected)
                 }
             }
             $destinationDir = NormalizeFolder($destinationDir);
+            $whisparrWatchedDir = '';
+            $whisparrImportRoot = '';
+            if ($Whisparr && $Import)
+            {
+                $staging = rtrim(str_replace('\\', '/', $destinationDir), '/');
+                if (preg_match('@^(.*)/Whisparr\.Import(?:/(.*))?$@i', $staging, $m) === 1)
+                {
+                    // The torrent is already in staging: map the tail back onto
+                    // the watched folder instead of nesting Whisparr.Import again.
+                    $whisparrImportRoot = $m[1] . '/Whisparr.Import';
+                    $whisparrWatchedDir = $m[1] . '/Whisparr' . (!empty($m[2]) ? '/' . $m[2] : '');
+                    $destinationDir = NormalizeFolder($staging);
+                }
+                else
+                {
+                    $whisparrWatchedDir = $staging;
+                    $whisparrImportRoot = dirname(dirname($staging)) . '/Whisparr.Import';
+                    $destinationDir = NormalizeFolder($whisparrImportRoot . '/' . basename($staging));
+                }
+                $whisparrWatchedDir = rtrim($whisparrWatchedDir, '/\\');
+                $whisparrImportRoot = rtrim($whisparrImportRoot, '/\\');
+            }
             if ($par->Info)
                 $fulldirs[$destinationDir] = $destinationDir;
             // var_dump($fulldirs);
@@ -1069,6 +1511,19 @@ if ($rpc->connected)
                 $m = $rpc->freeSpace($destinationDir);
             }
             $free_space = ($m !== false) ? printSize($m) : "Unknown";
+            $deferredTelegram = null;
+            $sendTelegram = static function (string $text, array $files) use (&$deferredTelegram, $Whisparr, $par, $incomplete_dir, $downloadDir): void
+            {
+                if ($Whisparr && !$par->MoveReady)
+                {
+                    $deferredTelegram = ['text' => $text, 'files' => $files];
+                    return;
+                }
+                $thumbs = (count($files) > 0 && $par->makeThumb) ? generateThumbnails($files, [$incomplete_dir, $downloadDir], $par->Finish) : [];
+                TelegramSendMessage($text, $thumbs);
+                foreach ($thumbs as $f)
+                    @unlink($f);
+            };
             if ($par->MoveReady)
             {
                 echo ($finished++) ? PHP_EOL : "";
@@ -1080,17 +1535,7 @@ if ($rpc->connected)
                     return $value['wanted'] && $value['completed'];
                 });
                 // print_r($files);
-                if (count($files) == 0 || !$par->makeThumb)
-                {
-                    TelegramSendMessage($text);
-                }
-                else
-                {
-                    $j = generateThumbnails($files, [$incomplete_dir, $downloadDir], $par->Finish);
-                    TelegramSendMessage($text, $j);
-                    foreach ($j as $f)
-                        unlink($f);
-                }
+                $sendTelegram($text, $files);
             }
             else if (!$par->Finish)
             {
@@ -1101,17 +1546,7 @@ if ($rpc->connected)
                 {
                     return preg_match(AdvancedRecursiveDirectoryIterator::mediaMask, $value['name']) === 1 && $value['wanted'] && $value['completed'];
                 });
-                if (count($files) == 0 || !$par->makeThumb)
-                {
-                    TelegramSendMessage($text);
-                }
-                else
-                {
-                    $j = generateThumbnails($files, [$incomplete_dir, $downloadDir], $par->Finish);
-                    TelegramSendMessage($text, $j);
-                    foreach ($j as $f)
-                        unlink($f);
-                }
+                $sendTelegram($text, $files);
             }
             else if ($par->Finish)
             {
@@ -1122,17 +1557,7 @@ if ($rpc->connected)
                 {
                     return preg_match(AdvancedRecursiveDirectoryIterator::mediaMask, $value['name']) === 1 && $value['wanted'];
                 });
-                if (count($files) == 0 || !$par->makeThumb)
-                {
-                    TelegramSendMessage($text);
-                }
-                else
-                {
-                    $j = generateThumbnails($files, [$incomplete_dir, $downloadDir], $par->Finish);
-                    TelegramSendMessage($text, $j);
-                    foreach ($j as $f)
-                        unlink($f);
-                }
+                $sendTelegram($text, $files);
             }
             // exit(0);
             if (in_array($status, array(TransmissionRPC::TR_STATUS_CHECK, TransmissionRPC::TR_STATUS_CHECK_WAIT)))
@@ -1149,7 +1574,7 @@ if ($rpc->connected)
             if ($stagingHasData && NormalizeFolder($downloadDir) !== NormalizeFolder($incomplete_dir)
                 && !$par->Finish && !$forceThis)
             {
-                if ($moveCompleted)
+                if ($moveCompleted && !$par->MoveReady)
                 {
                     cprintf("yellow", "Waiting for Transmission to move [ %4d ] %s from incomplete" . PHP_EOL, $TR_TORRENT_ID, $TR_TORRENT_NAME);
                     continue;
@@ -1186,20 +1611,6 @@ if ($rpc->connected)
                 if (!(isset($torrent1->files) && is_array($torrent1->files)))
                     continue;
 
-                if (count($torrent1->files) > 1)
-                {
-                    if (is_dir($incomplete_dir . $torrent->name))
-                    {
-                        scriptMoveRoot($rpc, $torrent, $downloadDir, $incomplete_dir, $destinationDir, $movePartials);
-                    }
-                }
-                else
-                {
-                    if (is_file($incomplete_dir . $torrent1->files[0]->name) || is_file($incomplete_dir . $torrent1->files[0]->name . ".part"))
-                    {
-                        scriptMoveRoot($rpc, $torrent, $downloadDir, $incomplete_dir, $destinationDir, $movePartials);
-                    }
-                }
                 $files1 = array_filter($torrent1->files, function ($file)
                 {
                     return preg_match(AdvancedRecursiveDirectoryIterator::mediaMask, $file->name) === 1;
@@ -1241,43 +1652,119 @@ if ($rpc->connected)
                         return strcasecmp($a1["name"], $a2["name"]);
                     });
                 }
-                $spaceSource = scriptFilesSource($new_files, NormalizeFolder($downloadDir), $incomplete_dir);
+                $spaceSource = scriptFilesSource($new_files, NormalizeFolder($downloadDir), $incomplete_dir, $destinationDir, (string) ($torrent->name ?? ''));
                 if (!scriptSpaceAllows($rpc, $torrent, $destinationDir, $sessArgs, $spaceSource))
                 {
                     cputs("yellow", "Not enough free space for " . $torrent->name . PHP_EOL);
                     continue;
                 }
+                $sourceDirs = array_values(array_unique(array_filter([
+                    NormalizeFolder($torrent->downloadDir),
+                    $incomplete_dir,
+                    $destinationDir,
+                ])));
+                $missingCount = 0;
+                $movedPairs = array();
+                $moveFailed = 0;
+                $torrentName = (string) ($torrent->name ?? '');
                 foreach ($new_files as $file)
                 {
-                    foreach ([NormalizeFolder($torrent->downloadDir), $incomplete_dir] as $dir)
+                    $isMedia = preg_match(AdvancedRecursiveDirectoryIterator::mediaMask, (string) $file['name']) === 1;
+                    $found = false;
+                    $sourceFile = null;
+                    foreach ($sourceDirs as $dir)
                     {
-                        foreach ([$file['name'], $file['name'] . ".part"] as $fname)
+                        foreach (scriptCandidatePaths($dir, $torrentName, (string) $file['name']) as $candidate)
                         {
-                            if (str_ends_with($fname, '.part') && !$movePartials && !$forceThis)
-                                continue;
-                            if (isFile($dir . $fname))
+                            foreach ([$candidate, $candidate . ".part"] as $fname)
                             {
-                                if ($file['wanted'])
-                                {
-                                    moveFile($dir . $fname, $destinationDir . $file['name']);
-                                }
-                                elseif ($removeTempFilesAfterScript || $removeAllFilesAfterScript)
-                                {
-                                    unlink($dir . $fname);
-                                }
+                                if (str_ends_with($fname, '.part') && !$movePartials && !$forceThis)
+                                    continue;
+                                if (!isFile($fname))
+                                    continue;
+                                $sourceFile = $fname;
+                                break 3;
                             }
                         }
                     }
+                    if ($sourceFile !== null)
+                    {
+                        $found = true;
+                        if ($file['wanted'])
+                        {
+                            $dest = $destinationDir . $file['name'];
+                            if ($sourceFile !== $dest)
+                            {
+                                if (!moveFile($sourceFile, $dest, false))
+                                {
+                                    $moveFailed++;
+                                    cprintf("light_red", "Failed to move %s => %s" . PHP_EOL, $sourceFile, $dest);
+                                }
+                                else
+                                {
+                                    $movedPairs[] = array($sourceFile, $dest);
+                                }
+                            }
+                        }
+                        elseif ($removeTempFilesAfterScript || $removeAllFilesAfterScript)
+                        {
+                            @unlink($sourceFile);
+                        }
+                    }
+                    if (!$found && !empty($file['wanted']) && $isMedia)
+                    {
+                        $missingCount++;
+                        cprintf("light_red", "Source file not found for move: %s (checked: %s)" . PHP_EOL,
+                            $file['name'], implode(', ', $sourceDirs));
+                    }
                 }
-                foreach ([NormalizeFolder($torrent->downloadDir), $incomplete_dir] as $dir)
+                if ($moveFailed > 0)
                 {
-                    if ($dir != $destinationDir && is_dir($dir . $torrent->name))
-                        if ($removeAllFilesAfterScript)
-                            delTree($dir . $torrent->name);
+                    // Keep the data in one place the daemon knows about: put the
+                    // files that already moved back before giving up.
+                    foreach ($movedPairs as $pair)
+                        @moveFile($pair[1], $pair[0], false);
+                    cprintf(
+                        "light_red",
+                        "Move to '%s' failed; restored %d file(s) and kept the torrent at '%s'" . PHP_EOL,
+                        $destinationDir,
+                        count($movedPairs),
+                        NormalizeFolder($torrent->downloadDir)
+                    );
+                    continue;
+                }
+
+                if ($deferredTelegram !== null)
+                {
+                    $thumbs = (count($deferredTelegram['files']) > 0 && $par->makeThumb)
+                        ? generateThumbnails($deferredTelegram['files'], [$destinationDir], $par->Finish)
+                        : [];
+                    TelegramSendMessage($deferredTelegram['text'], $thumbs);
+                    foreach ($thumbs as $f)
+                        @unlink($f);
+                    $deferredTelegram = null;
                 }
                 if ($Import)
                 {
                     cprintf("light_green", "Import torrent to Whisparr  [ %4d ] %s" . PHP_EOL, $TR_TORRENT_ID, $TR_TORRENT_NAME);
+                    // The data is already in staging and the full file list is in
+                    // memory, so the torrent is no longer needed as an iterator.
+                    // Drop the queue entry without data: Whisparr must never be able
+                    // to delete the staged files through the download client.
+                    if ($removeTempFilesAfterScript)
+                        scriptRemoveTempFiles($rpc, $TR_TORRENT_ID);
+                    if ($removeTorrentAfterScript || $removeAllFilesAfterScript)
+                    {
+                        if (!scriptRpcRemoveWithRetry($rpc, $TR_TORRENT_ID, false))
+                            cprintf("red", "Could not remove torrent [ %4d ] %s from the queue; continuing with the import" . PHP_EOL, $TR_TORRENT_ID, $TR_TORRENT_NAME);
+                    }
+                    else
+                    {
+                        cprintf("yellow", "Torrent removal is disabled; keeping queue entry [ %4d ] %s and its data" . PHP_EOL, $TR_TORRENT_ID, $TR_TORRENT_NAME);
+                        if (!empty($movedPairs) && !scriptRpcMoveLocation($rpc, $TR_TORRENT_ID, $destinationDir))
+                            cprintf("light_red", "torrent-set location failed; the data is in '%s'" . PHP_EOL, $destinationDir);
+                        continue;
+                    }
                     $scanDirs = [];
                     foreach ($new_files as $file)
                     {
@@ -1299,35 +1786,54 @@ if ($rpc->connected)
                         return strnatcasecmp($a, $b);
                     });
                     $importedCount = 0;
+                    $importFailed = 0;
                     foreach ($scanDirs as $scanDir)
                     {
-                        $importedCount += import2Whisparr($client, $scanDir, downloadId: $TR_TORRENT_HASH);
-                    }
-                    $Imported = true;
-                    if ($importedCount > 0 && is_dir($destinationDir . $TR_TORRENT_NAME))
-                    {
-                        if ($removeAllFilesAfterScript)
-                            CleanUpDirectory($destinationDir . $TR_TORRENT_NAME);
-                        RemoveEmptyDirectories($destinationDir . $TR_TORRENT_NAME);
-                    }
-                    // renameEpisodes($client, $ids, pathinfo($argv[0], PATHINFO_DIRNAME));
-                    // checkDownloadedEpisodes($client);
-                    $r = cachedRpcGet($rpc, $TR_TORRENT_ID, null);
-                    if (TransmissionRPC::check_result($r, 'torrents'))
-                    {
-                        foreach (scriptList($r->arguments->torrents ?? []) as $torrent)
+                        $importStats = [];
+                        try
                         {
-                            cprintf("light_green", PHP_EOL . "Remove torrent  [ %4d ] %s" . PHP_EOL, $torrent->id, $torrent->name);
-                            scriptRemoveIfAllowed($rpc, $torrent->id, false);
+                            $importedCount += import2Whisparr($client, $scanDir, downloadId: $TR_TORRENT_HASH, stats: $importStats);
                         }
+                        catch (Throwable $e)
+                        {
+                            Logger::warning("Whisparr import crashed", ['dir' => $scanDir, 'error' => $e->getMessage()]);
+                            $importStats['failed'] = 1;
+                        }
+                        $importFailed += (int) ($importStats['failed'] ?? 0);
                     }
+                    $returnedLeftovers = $whisparrWatchedDir !== ''
+                        ? scriptReturnWhisparrLeftovers($destinationDir, $whisparrWatchedDir)
+                        : 0;
+                    if ($returnedLeftovers > 0)
+                        cprintf("yellow", "Returned %d unimported file(s) to %s" . PHP_EOL, $returnedLeftovers, $whisparrWatchedDir);
+
+                    if ($missingCount > 0)
+                        cprintf("yellow", "%d wanted file(s) were not found during the move [ %4d ] %s" . PHP_EOL, $missingCount, $TR_TORRENT_ID, $TR_TORRENT_NAME);
+                    if ($importedCount > 0)
+                        cprintf("light_green", "Whisparr imported %d file(s), failed: %d, returned: %d [ %4d ] %s" . PHP_EOL, $importedCount, $importFailed, $returnedLeftovers, $TR_TORRENT_ID, $TR_TORRENT_NAME);
+                    else if ($scanDirs === [] && $returnedLeftovers === 0)
+                        cprintf("yellow", "No staged files found for import [ %4d ] %s" . PHP_EOL, $TR_TORRENT_ID, $TR_TORRENT_NAME);
+                    else
+                        cprintf("light_red", "Whisparr imported nothing (failed: %d); leftovers are in '%s' [ %4d ] %s" . PHP_EOL, $importFailed, $whisparrWatchedDir !== '' ? $whisparrWatchedDir : $destinationDir, $TR_TORRENT_ID, $TR_TORRENT_NAME);
+
+                    // The queue entry is gone and unimported files are back in the
+                    // watched folder, so everything left on the move/import path is
+                    // temporary and must be removed down to Whisparr.Import itself.
+                    scriptRemoveEmptyDestination($destinationDir, $fulldirs);
+                    if ($whisparrImportRoot !== '' && is_dir($whisparrImportRoot))
+                        RemoveEmptyDirectories($whisparrImportRoot);
+                    scriptRemoveEmptySource($downloadDir, $incomplete_dir, $TR_TORRENT_NAME);
+                    $Imported = $importedCount > 0;
+                    foreach ($qbHosts as $qbHost)
+                        removeQbittorrentDuplicate($TR_TORRENT_HASH, host: $qbHost);
+                    continue;
                 }
-                if ($torrent->downloadDir != $destinationDir)
-                    scriptRemoveIfAllowed($rpc, $TR_TORRENT_ID, true);
-                else
-                    scriptRemoveIfAllowed($rpc, $TR_TORRENT_ID, false);
+                // Whisparr imports from its watched folder on its own; the data is
+                // already there, so only drop the queue entry and never the files.
+                scriptRemoveIfAllowed($rpc, $TR_TORRENT_ID, false);
                 foreach ($qbHosts as $qbHost)
                     removeQbittorrentDuplicate($TR_TORRENT_HASH, host: $qbHost);
+                scriptRemoveEmptySource($downloadDir, $incomplete_dir, $TR_TORRENT_NAME);
                 continue;
             }
             $removeDir = false;
@@ -1344,6 +1850,28 @@ if ($rpc->connected)
                     {
                         if ($file['wanted'])
                         {
+                            if ($par->MoveReady && $Clips && !$media)
+                            {
+                                $base = pathinfo((string) $file['name'], PATHINFO_BASENAME);
+                                $ext = pathinfo($base, PATHINFO_EXTENSION);
+                                $parsed = false;
+                                if ($client !== null)
+                                {
+                                    try
+                                    {
+                                        $parsed = parseEpisode($client, $base);
+                                    }
+                                    catch (Throwable $e)
+                                    {
+                                        $parsed = false;
+                                    }
+                                }
+                                $niceDir = pathinfo((string) $file['niceName'], PATHINFO_DIRNAME);
+                                $niceBase = $parsed !== false
+                                    ? printEpisode($parsed, true) . ($ext !== '' ? '.' . $ext : '')
+                                    : pathinfo((string) $file['niceName'], PATHINFO_BASENAME);
+                                $file['niceName'] = ($niceDir !== '.' && $niceDir !== '' ? $niceDir . DIRECTORY_SEPARATOR : '') . $niceBase;
+                            }
                             if ((!$par->MoveReady) && (@preg_match(AdvancedRecursiveDirectoryIterator::mediaMask, $file['name']) == false))
                             {
                                 $file['wanted'] = false;
@@ -1411,12 +1939,13 @@ if ($rpc->connected)
                     }
                 }
             });
-            $spaceSource = scriptFilesSource($new_files, NormalizeFolder($downloadDir), $incomplete_dir);
+            $spaceSource = scriptFilesSource($new_files, NormalizeFolder($downloadDir), $incomplete_dir, $destinationDir, (string) ($torrent->name ?? ''));
             if (!scriptSpaceAllows($rpc, $torrent, $destinationDir, $sessArgs, $spaceSource))
             {
                 cputs("yellow", "Not enough free space for " . $torrent->name . PHP_EOL);
                 continue;
             }
+            $viewedEpisodeIds = [];
             foreach ($new_files as $file)
             {
                 if ($forceThis && $file['wanted'])
@@ -1441,6 +1970,8 @@ if ($rpc->connected)
                                 {
                                     $Completed[] = $file["id"];
                                     MakeReadable($newFile);
+                                    if (($Clips || $par->MoveReady) && !str_ends_with($fname, '.part'))
+                                        scriptMarkEpisodeViewed($client, $newFile, $file, $viewedEpisodeIds);
                                     if ($destinationDir != $downloadDir)
                                     {
                                         if (isFile($oldFile) && $oldFile != $newFile)
@@ -1512,6 +2043,7 @@ if ($rpc->connected)
                 {
                     cprintf("light_green", "Import torrent to Whisparr  [ %4d ] %s" . PHP_EOL, $TR_TORRENT_ID, $TR_TORRENT_NAME);
                     $scanDirs = [];
+                    $missingCount = 0;
                     foreach ($new_files as $file)
                     {
                         if (!$file['wanted'])
@@ -1520,6 +2052,10 @@ if ($rpc->connected)
                         if (is_file($candidate))
                         {
                             $scanDirs[dirname($candidate)] = dirname($candidate);
+                        }
+                        elseif (preg_match(AdvancedRecursiveDirectoryIterator::mediaMask, (string) $file['name']) === 1)
+                        {
+                            $missingCount++;
                         }
                     }
                     uasort($scanDirs, function ($a, $b): int
@@ -1532,9 +2068,52 @@ if ($rpc->connected)
                         return strnatcasecmp($a, $b);
                     });
                     $importedCount = 0;
+                    $importFailed = 0;
                     foreach ($scanDirs as $scanDir)
                     {
-                        $importedCount += import2Whisparr($client, $scanDir, downloadId: $TR_TORRENT_HASH);
+                        $importStats = [];
+                        try
+                        {
+                            $importedCount += import2Whisparr($client, $scanDir, downloadId: $TR_TORRENT_HASH, stats: $importStats);
+                        }
+                        catch (Throwable $e)
+                        {
+                            Logger::warning("Whisparr import crashed", ['dir' => $scanDir, 'error' => $e->getMessage()]);
+                            $importStats['failed'] = 1;
+                        }
+                        $importFailed += (int) ($importStats['failed'] ?? 0);
+                    }
+                    $returnedLeftovers = $whisparrWatchedDir !== ''
+                        ? scriptReturnWhisparrLeftovers($destinationDir, $whisparrWatchedDir)
+                        : 0;
+                    if ($returnedLeftovers > 0)
+                    {
+                        cprintf("yellow", "Returned %d unimported file(s) to %s" . PHP_EOL, $returnedLeftovers, $whisparrWatchedDir);
+                        scriptRpcMoveLocation($rpc, $TR_TORRENT_ID, $whisparrWatchedDir);
+                    }
+                    scriptRemoveEmptyDestination($destinationDir, $fulldirs);
+                    if ($importFailed > 0 || $importedCount === 0)
+                    {
+                        if ($returnedLeftovers === 0 && !empty($movedPairs) && scriptWhisparrTookFiles($movedPairs))
+                        {
+                            cprintf("light_green", "Whisparr took the files from staging; removing torrent [ %4d ] %s" . PHP_EOL, $TR_TORRENT_ID, $TR_TORRENT_NAME);
+                            scriptRemoveIfAllowed($rpc, $TR_TORRENT_ID, false);
+                            scriptRemoveEmptyDestination($destinationDir, $fulldirs);
+                            scriptRemoveEmptySource($downloadDir, $incomplete_dir, $TR_TORRENT_NAME);
+                            continue;
+                        }
+                        cprintf("light_red", "Whisparr import incomplete (imported: %d, failed: %d); keeping torrent and data [ %4d ] %s" . PHP_EOL, $importedCount, $importFailed, $TR_TORRENT_ID, $TR_TORRENT_NAME);
+                        continue;
+                    }
+                    if ($missingCount > 0)
+                    {
+                        cprintf("light_red", "Whisparr import skipped: %d source file(s) not found; keeping torrent and data [ %4d ] %s" . PHP_EOL, $missingCount, $TR_TORRENT_ID, $TR_TORRENT_NAME);
+                        continue;
+                    }
+                    if ($returnedLeftovers > 0)
+                    {
+                        cprintf("yellow", "Unimported file(s) returned to %s; keeping torrent and data [ %4d ] %s" . PHP_EOL, $whisparrWatchedDir, $TR_TORRENT_ID, $TR_TORRENT_NAME);
+                        continue;
                     }
                     if ($importedCount > 0 && is_dir($destinationDir . $TR_TORRENT_NAME))
                     {
@@ -1542,6 +2121,8 @@ if ($rpc->connected)
                             CleanUpDirectory($destinationDir . $TR_TORRENT_NAME);
                         RemoveEmptyDirectories($destinationDir . $TR_TORRENT_NAME);
                     }
+                    scriptRemoveEmptyDestination($destinationDir, $fulldirs);
+                    scriptRemoveEmptySource($downloadDir, $incomplete_dir, $TR_TORRENT_NAME);
                 }
 
                 if ((count($Completed) > 0) || (count($Removed) > 0))
