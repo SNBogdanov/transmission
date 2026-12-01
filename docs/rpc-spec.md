@@ -78,6 +78,7 @@ Response parameters are returned in the `result` Object.
 > Mixing dialects is not supported: a legacy method name with snake_case parameters is detected as a legacy client and its response is renamed to camelCase. To read the documented field names, including the fork extensions (`wanted_size`, `wanted_completed_size`, `metadata_only`, `topic_name`, `topic_url`, ...), a client **must** use the JSON-RPC 2.0 dialect with snake_case keys.
 
 ### 2.1 Error data
+
 JSON-RPC 2.0 allows for additional information about an error be included in the `data` key of the Error object in an implementation-defined format.
 
 In Transmission, this key is an Object that includes:
