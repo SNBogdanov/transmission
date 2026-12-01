@@ -461,18 +461,7 @@ struct tr_torrent
 
     void set_file_priority(tr_file_index_t file, tr_priority_t priority, bool is_internal = false)
     {
-        if (!is_internal)
-        {
-            set_auto_priority(false);
-        }
-
-        if (priority != file_priorities_.file_priority(file))
-        {
-            file_priorities_.set(file, priority);
-            priority_changed_(this, &file, 1U, priority);
-            set_dirty();
-            mark_changed();
-        }
+        set_file_priorities(&file, 1U, priority, is_internal);
     }
 
     // Recompute file priorities using the session's auto-priority settings.
@@ -1406,6 +1395,11 @@ private:
 
     [[nodiscard]] constexpr bool is_piece_transfer_allowed(tr_direction direction) const noexcept
     {
+        if (!is_running())
+        {
+            return false;
+        }
+
         if (uses_speed_limit(direction) && speed_limit(direction).is_zero())
         {
             return false;

@@ -210,6 +210,15 @@ void write_bytes(
     }
 }
 
+// Whether all `len` bytes starting at `loc` are inside the torrent.
+[[nodiscard]] constexpr bool is_in_torrent(
+    tr_torrent const& tor,
+    tr_block_info::Location const& loc,
+    uint64_t const len) noexcept
+{
+    auto const total_size = tor.total_size();
+    return loc.byte < total_size && len <= total_size - loc.byte;
+}
 } // namespace
 
 tr_error_code_t tr_ioRead(
@@ -219,7 +228,7 @@ tr_error_code_t tr_ioRead(
     std::span<uint8_t> const setme)
 {
     auto error = tr_error{};
-    if (loc.piece >= tor.piece_count())
+    if (!is_in_torrent(tor, loc, std::size(setme)))
     {
         error.set_from_errno(EINVAL);
         return error.code();
@@ -247,7 +256,7 @@ tr_error_code_t tr_ioWrite(
     std::span<uint8_t const> const writeme)
 {
     auto error = tr_error{};
-    if (loc.piece >= tor.piece_count())
+    if (!is_in_torrent(tor, loc, std::size(writeme)))
     {
         error.set_from_errno(EINVAL);
     }

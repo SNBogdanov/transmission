@@ -46,6 +46,14 @@
 
 ### Fixed
 
+- Upstream hardening picked into the fork: disk reads and writes are rejected
+  outside the torrent, out-of-range peer requests/piece data are dropped,
+  magnet metadata is capped at 8 MiB, file-priority and wanted-file indices are
+  bounds-checked, the JSON parser tolerates empty and duplicate keys, the RPC
+  session id is no longer exposed via CORS, `tr_peerMsgs` is kept alive for the
+  duration of io callbacks, partially received blocks are capped at 8 per peer,
+  `HAVE` messages are ignored until a magnet's metainfo arrives, and webseed
+  data past the requested range is ignored.
 - Block requests are throttled once half of the per-torrent write queue is
   pending (32 MiB of the 64 MiB cap), and each peer's request window is capped
   by the queue's remaining headroom. Previously the daemon kept requesting

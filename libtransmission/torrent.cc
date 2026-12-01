@@ -2728,12 +2728,10 @@ void tr_torrent::set_file_priorities(
         set_auto_priority(false);
     }
 
-    if (std::ranges::any_of(
-            files,
-            files + file_count,
-            [this, priority](tr_file_index_t file) { return priority != file_priorities_.file_priority(file); }))
+    auto const lock = unique_lock();
+
+    if (file_priorities_.set(files, file_count, priority))
     {
-        file_priorities_.set(files, file_count, priority);
         priority_changed_(this, files, file_count, priority);
         set_dirty();
         mark_changed();
@@ -3066,6 +3064,12 @@ void tr_torrent::on_piece_failed(tr_piece_index_t const piece)
 void tr_torrent::on_block_received(tr_block_index_t const block)
 {
     TR_ASSERT(session->am_in_session_thread());
+
+    // Not one of this torrent's blocks.
+    if (block >= block_count())
+    {
+        return;
+    }
 
     if (has_block(block))
     {
