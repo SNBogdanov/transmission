@@ -2076,7 +2076,18 @@ uint64_t tr_torrent::wanted_completed_size() const
             continue;
         }
 
-        total += completion_.count_has_bytes_in_span(byte_span_for_file(i));
+        auto const size = file_size(i);
+        if (size == 0U)
+        {
+            continue;
+        }
+
+        // Only files that are downloaded in full count: a partly written file
+        // is not a completed file, even if some of its bytes are valid.
+        if (completion_.count_has_bytes_in_span(byte_span_for_file(i)) >= size)
+        {
+            total += size;
+        }
     }
 
     return total;

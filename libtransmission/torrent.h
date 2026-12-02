@@ -328,7 +328,7 @@ struct tr_torrent
     // include data already downloaded into files that are no longer wanted.
     [[nodiscard]] uint64_t wanted_size() const;
 
-    // Bytes of the wanted files that are already valid.
+    // Total size of the wanted files that are fully downloaded.
     [[nodiscard]] uint64_t wanted_completed_size() const;
 
     [[nodiscard]] auto percent_done() const
