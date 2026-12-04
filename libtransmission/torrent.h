@@ -968,9 +968,10 @@ struct tr_torrent
     // Sum of the bytes actually allocated on disk for this torrent's files.
     [[nodiscard]] uint64_t size_on_disk(std::string_view dir = {}) const;
 
-    // Bytes that the completion move will actually copy out of `dir`: partial
-    // files are included only when partial-file moves are enabled, or when a
-    // completed wanted file is going to be renamed and moved.
+    // Bytes that the completion move will actually copy out of `dir`. A
+    // completed torrent contributes only its wanted files; a partial file is
+    // included when partial-file moves are enabled (location changes) or when
+    // a wanted file is going to be renamed from `.part`.
     [[nodiscard]] uint64_t move_need_bytes(std::string_view dir = {}) const;
 
     [[nodiscard]] constexpr auto is_stopping() const noexcept

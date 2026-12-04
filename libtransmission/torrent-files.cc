@@ -294,6 +294,14 @@ bool tr_torrent_files::move(
          * Unwanted files are never that exception: their .part files can be
          * preallocated full-size but still contain almost no data. */
         auto const is_wanted = !is_file_wanted || is_file_wanted(i);
+
+        /* A completion move takes only the wanted files: everything else is
+         * data the torrent no longer needs, whether it is complete or not. */
+        if (torrent_is_done && !is_wanted)
+        {
+            continue;
+        }
+
         auto const partial_can_move = torrent_is_done ? (rename_partial_files && is_wanted) : move_partial_files;
         if (is_partial && !partial_can_move)
         {

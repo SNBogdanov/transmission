@@ -865,7 +865,7 @@ also return `size` (number) and `sha256` (string) for the uploaded bundle.
 | `min_free_space` | string[] | minimum free space rules, one `path=size` entry per path. The rule with the longest matching path applies to a directory. Sizes accept binary suffixes (`K`, `M`, `G`, `T`), e.g. `"/share/Video=200G"`.
 | `min_free_space_resume_margin` | string | extra free space required above a limit before resuming torrents paused by that limit, e.g. `"64M"`
 | `move_completed_torrents_enabled` | boolean | true means the daemon moves completed torrents from `incomplete_dir` to `download_dir`; when false the done script is responsible for the move (fork extension)
-| `move_partial_files_enabled` | boolean | true means move `.part` and `.!qB` files when relocating torrent data; false leaves partial files in the source directory. Completion moves never take partial files along, except a wanted file of a completed torrent that is renamed from `.part` (fork extension)
+| `move_partial_files_enabled` | boolean | true means move `.part` and `.!qB` files when relocating torrent data; false leaves partial files in the source directory. A completion move transfers only the wanted files, except a wanted file that is renamed from `.part`; unwanted files are left in the source directory (fork extension)
 | `peer_limit_global` | number | maximum global number of peers
 | `peer_limit_per_torrent` | number | maximum number of peers per torrent
 | `peer_port_random_on_start` | boolean | true means pick a random peer port on launch

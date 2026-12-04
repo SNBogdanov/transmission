@@ -1836,9 +1836,14 @@ uint64_t tr_torrent::move_need_bytes(std::string_view const dir) const
         auto const is_partial = tr_strv_ends_with(found->filename().sv(), tr_torrent_files::PartialFileSuffix);
         auto const is_wanted = file_is_wanted(i);
 
-        // Mirrors tr_torrent_files::move(): a completion move never takes
-        // partial files along except a wanted file that is renamed from .part;
-        // other moves follow the move_partial_files setting.
+        // Mirror tr_torrent_files::move(): a completion move takes only the
+        // wanted files, and among them a partial file only when it is going to
+        // be renamed from .part. Other moves follow move_partial_files.
+        if (done && !is_wanted)
+        {
+            continue;
+        }
+
         auto const partial_can_move = done ? (rename_partials && is_wanted) : move_partials;
         if (is_partial && !partial_can_move)
         {
