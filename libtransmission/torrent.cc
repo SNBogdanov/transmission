@@ -1815,6 +1815,42 @@ uint64_t tr_torrent::size_on_disk(std::string_view const dir) const
     return total;
 }
 
+uint64_t tr_torrent::move_need_bytes(std::string_view const dir) const
+{
+    auto const base = std::empty(dir) ? current_dir().sv() : dir;
+    auto const paths = std::array<std::string_view, 1>{ base };
+    auto const move_partials = session != nullptr && session->movePartialFilesEnabled();
+    auto const rename_partials = session != nullptr && session->isIncompleteFileNamingEnabled();
+    auto const done = is_done();
+
+    auto total = uint64_t{};
+
+    for (tr_file_index_t i = 0, n = file_count(); i < n; ++i)
+    {
+        auto const found = files().find(i, std::data(paths), std::size(paths));
+        if (!found)
+        {
+            continue;
+        }
+
+        auto const is_partial = tr_strv_ends_with(found->filename().sv(), tr_torrent_files::PartialFileSuffix);
+        auto const is_wanted = file_is_wanted(i);
+
+        // Mirrors tr_torrent_files::move(): a completion move never takes
+        // partial files along except a wanted file that is renamed from .part;
+        // other moves follow the move_partial_files setting.
+        auto const partial_can_move = done ? (rename_partials && is_wanted) : move_partials;
+        if (is_partial && !partial_can_move)
+        {
+            continue;
+        }
+
+        total += tr_sys_path_get_size_on_disk(found->filename().sv());
+    }
+
+    return total;
+}
+
 void tr_torrentSetDownloadDir(tr_torrent* tor, std::string_view const path)
 {
     tr_return_if_fail(tr_isTorrent(tor));

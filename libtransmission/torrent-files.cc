@@ -289,12 +289,13 @@ bool tr_torrent_files::move(
         /* Keep .part files in the source directory when partial-file moves
          * are disabled: they are still needed for seeding and copying them
          * to a different filesystem allocates the full file size there.
-         * A completed torrent is the exception: rename the finished .part
-         * in place first, then move the completed file to its destination.
+         * A completed torrent never takes partial files along, except a wanted
+         * file that is renamed in place and moved as a completed file.
          * Unwanted files are never that exception: their .part files can be
          * preallocated full-size but still contain almost no data. */
         auto const is_wanted = !is_file_wanted || is_file_wanted(i);
-        if (!move_partial_files && is_partial && (!torrent_is_done || !rename_partial_files || !is_wanted))
+        auto const partial_can_move = torrent_is_done ? (rename_partial_files && is_wanted) : move_partial_files;
+        if (is_partial && !partial_can_move)
         {
             continue;
         }
@@ -302,7 +303,7 @@ bool tr_torrent_files::move(
         auto old_path = std::string{ found->filename().sv() };
         auto const path = tr_pathbuf{ parent, '/', found->subpath() };
 
-        if (!move_partial_files && is_partial)
+        if (is_partial && torrent_is_done)
         {
             auto const renamed_path = tr_pathbuf{ old_parent, '/', found->subpath() };
             if (!tr_sys_path_is_same(old_path, renamed_path.sv()) && !tr_file_move(old_path, renamed_path, false, error))

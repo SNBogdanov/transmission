@@ -48,6 +48,12 @@
 
 ### Fixed
 
+- Completion moves no longer copy partial files and no longer reserve space for
+  them. Only completed files are moved, plus a wanted file of a completed
+  torrent that is renamed from `.part`; `move_partial_files_enabled` still
+  applies to location changes. This unblocked a completed torrent that waited
+  for space because the move counted ~35 GB of unwanted partial data on top of
+  the ~28 GB of completed wanted files.
 - Upstream hardening picked into the fork: disk reads and writes are rejected
   outside the torrent, out-of-range peer requests/piece data are dropped,
   magnet metadata is capped at 8 MiB, file-priority and wanted-file indices are

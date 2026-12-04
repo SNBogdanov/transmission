@@ -887,7 +887,7 @@ bool tr_session::tryScheduleMoveToDownloadDir(tr_torrent* const tor, MoveDirCach
         // A rename on the same filesystem doesn't consume extra space.
         if (!same_fs)
         {
-            auto const need = tor->pending_move_bytes() != 0 ? tor->pending_move_bytes() : tor->size_on_disk(source);
+            auto const need = tor->is_done() ? tor->move_need_bytes(source) : tor->size_on_disk(source);
 
             auto free = target_info.available;
             {
@@ -979,7 +979,7 @@ bool tr_session::targetHasSpaceForDoneScript(tr_torrent* const tor, MoveDirCache
         return true;
     }
 
-    auto const need = tor->pending_move_bytes() != 0 ? tor->pending_move_bytes() : tor->size_on_disk(source);
+    auto const need = tor->is_done() ? tor->move_need_bytes(source) : tor->size_on_disk(source);
     auto free = target_info.available;
     {
         auto const lock = std::lock_guard(free_space_mutex_);
