@@ -59,7 +59,7 @@ struct KeyLookupTable
     }
 };
 
-auto constexpr RpcKeys = std::array<ApiKey, 217U>{ {
+auto constexpr RpcKeys = std::array<ApiKey, 218U>{ {
     { .current = TR_KEY_active_torrent_count, .legacy = TR_KEY_active_torrent_count_camel_APICOMPAT },
     { .current = TR_KEY_activity_date, .legacy = TR_KEY_activity_date_camel_APICOMPAT },
     { .current = TR_KEY_added_date, .legacy = TR_KEY_added_date_camel_APICOMPAT },
@@ -256,6 +256,7 @@ auto constexpr RpcKeys = std::array<ApiKey, 217U>{ {
     { .current = TR_KEY_webseeds_sending_to_us, .legacy = TR_KEY_webseeds_sending_to_us_camel_APICOMPAT },
     { .current = TR_KEY_wanted_completed_size, .legacy = TR_KEY_wanted_completed_size_camel_APICOMPAT },
     { .current = TR_KEY_wanted_size, .legacy = TR_KEY_wanted_size_camel_APICOMPAT },
+    { .current = TR_KEY_wanted_valid_size, .legacy = TR_KEY_wanted_valid_size_camel_APICOMPAT },
     { .current = TR_KEY_blocklist_update, .legacy = TR_KEY_blocklist_update_kebab_APICOMPAT },
     { .current = TR_KEY_free_space, .legacy = TR_KEY_free_space_kebab_APICOMPAT },
     { .current = TR_KEY_group_get, .legacy = TR_KEY_group_get_kebab_APICOMPAT },

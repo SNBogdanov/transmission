@@ -755,8 +755,10 @@ auto constexpr MyStatic = std::array<std::string_view, TR_N_KEYS>{
     "wanted"sv, // rpc
     "wantedCompletedSize"sv, // rpc
     "wantedSize"sv, // rpc
+    "wantedValidSize"sv, // rpc
     "wanted_completed_size"sv, // rpc
     "wanted_size"sv, // rpc
+    "wanted_valid_size"sv, // rpc
     "watch-dir"sv, // daemon, gtk app, qt app
     "watch-dir-enabled"sv, // daemon, gtk app, qt app
     "watch-dir-force-generic"sv, // daemon

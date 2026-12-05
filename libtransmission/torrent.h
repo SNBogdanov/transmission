@@ -331,6 +331,9 @@ struct tr_torrent
     // Total size of the wanted files that are fully downloaded.
     [[nodiscard]] uint64_t wanted_completed_size() const;
 
+    // Bytes of the wanted files that are already valid, including partial files.
+    [[nodiscard]] uint64_t wanted_valid_size() const;
+
     [[nodiscard]] auto percent_done() const
     {
         return completion_.percent_done();

@@ -819,6 +819,7 @@ namespace make_torrent_field_helpers
     case TR_KEY_wanted:
     case TR_KEY_wanted_completed_size:
     case TR_KEY_wanted_size:
+    case TR_KEY_wanted_valid_size:
     case TR_KEY_webseeds:
     case TR_KEY_webseeds_ex:
     case TR_KEY_webseeds_sending_to_us:
@@ -1028,6 +1029,8 @@ namespace make_torrent_field_helpers
         return tor.wanted_completed_size();
     case TR_KEY_wanted_size:
         return tor.wanted_size();
+    case TR_KEY_wanted_valid_size:
+        return tor.wanted_valid_size();
     case TR_KEY_webseeds:
         return make_webseed_vec(tor);
     case TR_KEY_webseeds_ex:

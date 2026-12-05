@@ -4,13 +4,13 @@
 
 ### Added
 
-- `wanted_size` and `wanted_completed_size` torrent fields (`torrent_get`):
-  total size of the wanted files and the total size of those wanted files that
-  are downloaded in full. Unlike `size_when_done`, they do not count data
-  already downloaded into files that are no longer wanted, and a partly
-  downloaded file does not contribute to `wanted_completed_size`. Camel-case
-  aliases `wantedSize` and `wantedCompletedSize` are accepted for clients that
-  use the old naming.
+- `wanted_size`, `wanted_completed_size`, and `wanted_valid_size` torrent fields
+  (`torrent_get`): total size of the wanted files, the total size of those
+  wanted files that are downloaded in full, and the valid bytes among the
+  wanted files (partial files included). Unlike `size_when_done`, they do not
+  count data already downloaded into files that are no longer wanted.
+  Camel-case aliases `wantedSize`, `wantedCompletedSize`, and
+  `wantedValidSize` are accepted for clients that use the old naming.
 - Archive RPC (`torrent_archive`) for saving, restoring, batch restoring,
   moving, exporting, importing, creating, deleting, and listing archives.
 - Archive list sorting by name, size, added date, archived date, and folder,
