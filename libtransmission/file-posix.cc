@@ -213,6 +213,36 @@ bool tr_sys_path_rename(std::string_view const src_path, std::string_view const 
     return ret;
 }
 
+bool tr_sys_path_flush_dir(std::string_view const path, tr_error* error)
+{
+    auto const sz_path = tr_pathbuf{ path };
+#ifdef O_DIRECTORY
+    auto const flags = O_RDONLY | O_DIRECTORY;
+#else
+    auto const flags = O_RDONLY;
+#endif
+    auto const fd = open(sz_path.c_str(), flags);
+    if (fd == -1)
+    {
+        if (error != nullptr)
+        {
+            error->set_from_errno(errno);
+        }
+
+        return false;
+    }
+
+    bool const ret = fsync(fd) != -1;
+
+    if (error != nullptr && !ret)
+    {
+        error->set_from_errno(errno);
+    }
+
+    close(fd);
+    return ret;
+}
+
 /* We try to do a fast (in-kernel) copy using a variety of non-portable system
  * calls. If the current implementation does not support in-kernel copying, we
  * use a user-space fallback instead. */
@@ -565,6 +595,20 @@ bool tr_sys_file_close(tr_sys_file_t handle, tr_error* error)
     TR_ASSERT(handle != TR_BAD_SYS_FILE);
 
     bool const ret = close(handle) != -1;
+
+    if (error != nullptr && !ret)
+    {
+        error->set_from_errno(errno);
+    }
+
+    return ret;
+}
+
+bool tr_sys_file_flush(tr_sys_file_t handle, tr_error* error)
+{
+    TR_ASSERT(handle != TR_BAD_SYS_FILE);
+
+    bool const ret = fsync(handle) != -1;
 
     if (error != nullptr && !ret)
     {

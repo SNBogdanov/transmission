@@ -274,6 +274,21 @@ std::string_view tr_sys_path_dirname(std::string_view path);
 bool tr_sys_path_rename(std::string_view src_path, std::string_view dst_path, tr_error* error = nullptr);
 
 /**
+ * @brief Flush a directory's metadata to the storage device.
+ *
+ * After a rename, the new name is only guaranteed to survive a power loss
+ * once the directory entry itself has been synced. This is a no-op on
+ * platforms (e.g. Windows) where the filesystem journals renames itself.
+ *
+ * @param[in]  path  Path to the directory.
+ * @param[out] error Pointer to error object. Optional, pass `nullptr` if you
+ *                   are not interested in error details.
+ *
+ * @return `True` on success, `false` otherwise (with `error` set accordingly).
+ */
+bool tr_sys_path_flush_dir(std::string_view path, tr_error* error = nullptr);
+
+/**
  * @brief Portability wrapper for `remove()`.
  *
  * @param[in]  path  Path to file or directory.
@@ -338,6 +353,22 @@ tr_sys_file_t tr_sys_file_open_temp(char* path_template, tr_error* error = nullp
  * @return `True` on success, `false` otherwise (with `error` set accordingly).
  */
 bool tr_sys_file_close(tr_sys_file_t handle, tr_error* error = nullptr);
+
+/**
+ * @brief Portability wrapper for `fsync()` / `FlushFileBuffers()`.
+ *
+ * Flushes the file's data and metadata to the storage device. A successful
+ * `close()` or rename only guarantees that the change is visible to the OS;
+ * after a power loss the renamed file can still end up empty or full of
+ * zeroes unless its contents were synced first.
+ *
+ * @param[in]  handle Valid file descriptor.
+ * @param[out] error  Pointer to error object. Optional, pass `nullptr` if you
+ *                    are not interested in error details.
+ *
+ * @return `True` on success, `false` otherwise (with `error` set accordingly).
+ */
+bool tr_sys_file_flush(tr_sys_file_t handle, tr_error* error = nullptr);
 
 /**
  * @brief Portability wrapper for `read()`.

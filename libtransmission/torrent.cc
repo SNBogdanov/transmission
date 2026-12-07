@@ -2690,16 +2690,29 @@ void tr_torrentSetFileDLs(tr_torrent* tor, tr_file_index_t const* files, tr_file
 void tr_torrent::set_labels(labels_t const& new_labels)
 {
     auto const lock = unique_lock();
-    labels_.clear();
 
-    for (auto label : new_labels)
+    // dedupe while preserving the caller's order
+    auto deduped = labels_t{};
+    deduped.reserve(std::size(new_labels));
+    for (auto const& label : new_labels)
     {
-        if (std::ranges::find(labels_, label) == std::ranges::end(labels_))
+        if (std::ranges::find(deduped, label) == std::ranges::end(deduped))
         {
-            labels_.push_back(label);
+            deduped.push_back(label);
         }
     }
-    labels_.shrink_to_fit();
+    deduped.shrink_to_fit();
+
+    // Nothing changed: don't mark the torrent as dirty. `set_labels()` is
+    // called for every torrent while loading it, and marking it dirty there
+    // made the periodic saver rewrite every .resume file -- including the
+    // ones of paused torrents that have nothing new to save.
+    if (deduped == labels_)
+    {
+        return;
+    }
+
+    labels_ = std::move(deduped);
     set_dirty();
     mark_edited();
 }

@@ -122,11 +122,27 @@ bool tr_file_save(std::string_view filename, std::string_view contents, tr_error
         contents.remove_prefix(n_written);
     }
 
+    // Make sure the data has actually reached the storage device before the
+    // rename. A rename is journaled by the filesystem, but the file contents
+    // are not: on a power loss the renamed file can end up with the right
+    // name and size and yet be empty or full of zeroes.
+    if (ok && !tr_sys_file_flush(fd, error))
+    {
+        ok = false;
+    }
+
     // If we saved it to disk successfully, move it from '.tmp' to the correct filename
     if (!tr_sys_file_close(fd, error) || !ok || !tr_sys_path_rename(tmp, tr_pathbuf{ filename }, error))
     {
+        // don't litter the config dir with half-written temp files
+        tr_sys_path_remove(tmp, nullptr);
         return false;
     }
+
+    // The rename itself must also reach the disk, otherwise a power loss can
+    // leave only the temp file behind. Best effort: on POSIX this syncs the
+    // directory entry, on Windows the filesystem journals it.
+    tr_sys_path_flush_dir(tr_sys_path_dirname(filename), nullptr);
 
     tr_logAddTrace(fmt::format("Saved '{}'", filename));
     return true;

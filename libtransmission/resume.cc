@@ -9,6 +9,7 @@
 #include <cstring>
 #include <ctime>
 #include <limits>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -624,6 +625,35 @@ tr_resume::fields_t load_progress(tr_variant::Map const& map, tr_torrent* tor, t
 
 // ---
 
+namespace
+{
+
+// A resume file that cannot be parsed is normally overwritten with an empty
+// one on the next save, which throws away any chance of finding out what went
+// wrong. Move it aside instead, so the corrupt file survives for analysis.
+void preserve_unusable_resume(tr_torrent* tor, std::string_view filename, std::string_view reason)
+{
+    auto const bad_filename = std::string{ filename } + ".bad";
+
+    tr_logAddWarnTor(
+        tor,
+        fmt::format(
+            fmt::runtime(_("Resume file '{path}' is unusable ({reason}); keeping it as '{bad}'")),
+            fmt::arg("path", filename),
+            fmt::arg("reason", reason),
+            fmt::arg("bad", bad_filename)));
+
+    tr_sys_path_remove(bad_filename);
+    if (!tr_sys_path_rename(filename, bad_filename))
+    {
+        tr_logAddWarnTor(tor, fmt::format(fmt::runtime(_("Couldn't keep a copy of '{path}'")), fmt::arg("path", filename)));
+    }
+}
+
+} // namespace
+
+// ---
+
 tr_resume::fields_t load_from_file(tr_torrent* tor, tr_torrent::ResumeHelper& helper, tr_resume::fields_t fields_to_load)
 {
     TR_ASSERT(tr_isTorrent(tor));
@@ -642,6 +672,7 @@ tr_resume::fields_t load_from_file(tr_torrent* tor, tr_torrent::ResumeHelper& he
     if (!otop)
     {
         tr_logAddDebugTor(tor, fmt::format("Couldn't read '{}': {}", filename, serde.error_.message()));
+        preserve_unusable_resume(tor, filename, serde.error_.message());
         return {};
     }
 
@@ -650,6 +681,7 @@ tr_resume::fields_t load_from_file(tr_torrent* tor, tr_torrent::ResumeHelper& he
     if (p_map == nullptr)
     {
         tr_logAddDebugTor(tor, fmt::format("Resume file '{}' does not contain a benc dict", filename));
+        preserve_unusable_resume(tor, filename, "not a bencode dict"sv);
         return {};
     }
     auto const& map = *p_map;

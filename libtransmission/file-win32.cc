@@ -483,6 +483,14 @@ bool tr_sys_path_rename(std::string_view const src_path, std::string_view const 
     return ret;
 }
 
+bool tr_sys_path_flush_dir(std::string_view const /*path*/, tr_error* /*error*/)
+{
+    // NTFS journals directory updates (including renames) itself, so there is
+    // nothing left to sync here. Flushing a directory handle is not supported
+    // reliably on Windows anyway.
+    return true;
+}
+
 bool tr_sys_path_copy(std::string_view const src_path, std::string_view const dst_path, tr_error* error)
 {
     auto const wide_src_path = path_to_native_path(src_path);
@@ -658,6 +666,20 @@ bool tr_sys_file_close(tr_sys_file_t handle, tr_error* error)
     TR_ASSERT(handle != TR_BAD_SYS_FILE);
 
     bool const ret = to_bool(CloseHandle(handle));
+
+    if (!ret)
+    {
+        set_system_error(error, GetLastError());
+    }
+
+    return ret;
+}
+
+bool tr_sys_file_flush(tr_sys_file_t handle, tr_error* error)
+{
+    TR_ASSERT(handle != TR_BAD_SYS_FILE);
+
+    bool const ret = to_bool(FlushFileBuffers(handle));
 
     if (!ret)
     {
