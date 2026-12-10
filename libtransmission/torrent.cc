@@ -1144,6 +1144,15 @@ void tr_torrent::resume_pending_move()
 {
     if (!is_done())
     {
+        // The torrent stopped being complete while a completion move was
+        // pending (e.g. a file was made wanted again). There is nothing left to
+        // move, so drop the stale flag instead of waiting for a move that can
+        // never happen.
+        if (is_pending_move())
+        {
+            set_pending_move(false);
+        }
+
         return;
     }
 

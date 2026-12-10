@@ -1442,6 +1442,17 @@ private:
         {
             set_dirty();
             recheck_completeness();
+
+            // A torrent that is no longer complete has nothing to move to the
+            // download directory. A stale pending-move flag, left over from when
+            // it *was* complete, would otherwise outrank the space-paused status
+            // and keep the torrent from downloading the files that were just
+            // made wanted again.
+            if (is_pending_move() && !is_done())
+            {
+                set_pending_move(false);
+            }
+
             apply_auto_priorities();
         }
     }
