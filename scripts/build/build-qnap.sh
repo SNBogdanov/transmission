@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env bash
+#!/usr/bin/env bash
 # Cross-builds transmission-daemon for the QNAP (ARMv5) on the build host.
 #
 #   ./build-qnap.sh                 # verify prerequisites, configure if needed, build
@@ -129,4 +129,3 @@ fi
 
 say_section 'done'
 echo 'cross-build finished'
-

@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env bash
+#!/usr/bin/env bash
 # Builds transmission-daemon (and optionally the CLI tools) on Linux.
 #
 #   ./build-linux.sh                     # build with the current toolchain
@@ -96,4 +96,3 @@ fi
 
 say_section 'done'
 echo 'build finished'
-

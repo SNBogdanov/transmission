@@ -1,4 +1,4 @@
-﻿#!/usr/bin/env bash
+#!/usr/bin/env bash
 # Checks (and optionally installs) the packages needed to build Transmission on Linux.
 #
 #   ./check-env.sh            # report only
@@ -161,4 +161,3 @@ if [ "$INSTALL" -eq 0 ]; then
     echo 're-run with --install to install the missing packages'
 fi
 exit 1
-

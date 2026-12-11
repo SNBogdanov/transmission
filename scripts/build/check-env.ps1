@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
     Checks (and optionally installs) everything needed to build Transmission on Windows.
 
@@ -397,6 +397,3 @@ if (-not $Install) {
     Write-Host 're-run with -Install to install the missing components' -ForegroundColor Yellow
 }
 exit 1
-
-
-
