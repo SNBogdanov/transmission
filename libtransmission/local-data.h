@@ -81,7 +81,8 @@ public:
             tr_torrent_id_t id,
             std::string_view old_parent,
             std::string_view parent,
-            std::string_view parent_name) = 0;
+            std::string_view parent_name,
+            bool move_partial_files) = 0;
         [[nodiscard]] virtual tr_error_code_t remove(tr_torrent_id_t id, tr_torrent_remove_func remove_func) = 0;
         virtual void rename(
             tr_torrent_id_t id,
@@ -115,6 +116,7 @@ public:
         std::string_view old_parent,
         std::string_view parent,
         std::string_view parent_name,
+        bool move_partial_files,
         OnMove on_move);
     void remove(tr_torrent_id_t id, tr_torrent_remove_func remove_func);
     void rename(tr_torrent_id_t id, std::string_view oldpath, std::string_view newname, tr_torrent_rename_done_func callback);

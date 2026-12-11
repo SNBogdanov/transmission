@@ -204,7 +204,8 @@ public:
         tr_torrent_id_t const id,
         std::string_view const old_parent,
         std::string_view const parent,
-        std::string_view const parent_name) override
+        std::string_view const parent_name,
+        bool const move_partial_files) override
     {
         auto* const tor = torrents_.get(id);
         if (tor == nullptr)
@@ -218,7 +219,7 @@ public:
                 parent,
                 parent_name,
                 &error,
-                tor->session->movePartialFilesEnabled(),
+                move_partial_files,
                 tor->is_done(),
                 tor->session->isIncompleteFileNamingEnabled(),
                 [tor](tr_file_index_t file) { return tor->file_is_wanted(file); }))
@@ -588,6 +589,7 @@ public:
         std::string_view old_parent,
         std::string_view parent,
         std::string_view parent_name,
+        bool const move_partial_files,
         OnMove on_move)
     {
         auto callback = std::make_shared<OnMove>(std::move(on_move));
@@ -601,10 +603,11 @@ public:
                  old_parent = std::string{ old_parent },
                  parent = std::string{ parent },
                  parent_name = std::string{ parent_name },
+                 move_partial_files,
                  callback = callback]() mutable
             {
                 backend_->close_torrent(tor_id);
-                auto const err = backend_->move(tor_id, old_parent, parent, parent_name);
+                auto const err = backend_->move(tor_id, old_parent, parent, parent_name, move_partial_files);
                 (*callback)(tor_id, make_error(err));
             },
             .cancel = [tor_id, callback = std::move(callback)]() mutable { (*callback)(tor_id, make_error(ECANCELED)); },
@@ -1003,9 +1006,10 @@ void LocalData::move(
     std::string_view const old_parent,
     std::string_view const parent,
     std::string_view const parent_name,
+    bool const move_partial_files,
     OnMove on_move)
 {
-    impl_->move(id, old_parent, parent, parent_name, std::move(on_move));
+    impl_->move(id, old_parent, parent, parent_name, move_partial_files, std::move(on_move));
 }
 
 void LocalData::remove(tr_torrent_id_t const id, tr_torrent_remove_func remove_func)

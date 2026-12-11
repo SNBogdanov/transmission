@@ -337,13 +337,22 @@ bool tr_torrent_files::move(
         }
     }
 
-    // after moving the files, remove any leftover empty directories
+    // After moving the files, drop the directories that are now empty. Do not
+    // call tr_torrent_files::remove() here: that is the "delete local data"
+    // path, which moves every torrent file it finds into a temp dir and deletes
+    // it there -- including the files that a move deliberately left behind
+    // (e.g. partial '.part' files when partial-file moves are disabled).
     if (!err)
     {
-        auto const remove_empty_directories = [](std::string_view const path, tr_error* /*err*/)
-        {
-            if (is_empty_folder(path))
+        depth_first_walk(
+            old_parent,
+            [](std::string_view const path)
             {
+                if (!is_empty_folder(path))
+                {
+                    return;
+                }
+
                 // Since the files have already been moved, errors in this step
                 // are considered secondary and aren't propagated back in `err`.
                 // Log them instead.
@@ -356,12 +365,7 @@ bool tr_torrent_files::move(
                             fmt::arg("error", log_error.message()),
                             fmt::arg("error_code", log_error.code())));
                 }
-            }
-
-            return true;
-        };
-
-        remove(old_parent, parent_name, remove_empty_directories);
+            });
     }
 
     return !err;

@@ -1588,6 +1588,7 @@ void tr_torrent::set_location(
                 old_path,
                 path,
                 top_name,
+                session->movePartialFilesEnabled(),
                 [session, tor_id, path, old_path, setme_state](tr_torrent_id_t, tr_error const& error) mutable
                 {
                     auto lock = session->unique_lock();
@@ -3381,11 +3382,17 @@ void tr_torrent::set_incomplete_dir(std::string_view const dir, bool const move_
                 outer_tor->stop_now();
             }
 
+            // A staging move copies/renames a potentially large tree, so report
+            // it as "moving" instead of leaving the torrent looking stopped.
+            outer_tor->set_move_in_progress(true);
+            session->verify_remove(outer_tor);
+
             session->local_data.move(
                 tor_id,
                 source,
                 dir,
                 std::string{ outer_tor->name() },
+                /* move_partial_files = */ true,
                 [session, tor_id, dir, was_running, setme_state](tr_torrent_id_t, tr_error const& error) mutable
                 {
                     auto lock = session->unique_lock();
@@ -3394,6 +3401,8 @@ void tr_torrent::set_incomplete_dir(std::string_view const dir, bool const move_
                     {
                         return;
                     }
+
+                    tor->set_move_in_progress(false);
 
                     if (error)
                     {

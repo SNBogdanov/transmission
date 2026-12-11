@@ -85,7 +85,8 @@ public:
         [[maybe_unused]] tr_torrent_id_t id,
         std::string_view old_parent,
         std::string_view parent,
-        std::string_view parent_name) override
+        std::string_view parent_name,
+        [[maybe_unused]] bool move_partial_files) override
     {
         moved_from = std::string{ old_parent };
         moved_to = std::string{ parent };
@@ -296,6 +297,7 @@ TEST(LocalData, AdminOperationsDelegate)
         "/old",
         "/new",
         "name",
+        /* move_partial_files = */ true,
         [&move_called](tr_torrent_id_t tor_id, tr_error const& error)
         {
             EXPECT_EQ(5, tor_id);

@@ -619,9 +619,12 @@ Method name: `torrent_set_incomplete_dir`
 This is a fork extension. It changes the per-torrent directory used while the
 torrent is incomplete. When `move` is true, existing incomplete data is moved
 from the old staging directory (or the directory that currently holds the
-data) to the new one. The move is asynchronous: the request returns after it
-has been scheduled; poll `torrent-get` for `incomplete_dir`, `error`, and the
-torrent status to see when it completes.
+data) to the new one. The whole staging tree is moved, including partially
+downloaded `.part` files, regardless of the `move_partial_files_enabled`
+session setting (that setting only governs moves of the download directory).
+The move is asynchronous: the request returns after it has been scheduled; poll
+`torrent-get` for `incomplete_dir`, `error`, and the torrent status to see when
+it completes. While the move runs the torrent reports the `moving` status.
 
 Request parameters:
 
