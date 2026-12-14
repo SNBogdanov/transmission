@@ -3301,9 +3301,22 @@ void tr_torrent::set_download_dir(std::string_view path, bool is_new_torrent)
             date_done_ = date_added_; // Must be after recheck_completeness()
         }
     }
-    else if (error_.is_local_error() && !set_local_error_if_files_disappeared(this))
+    else
     {
-        error_.clear();
+        if (error_.is_local_error() && !set_local_error_if_files_disappeared(this))
+        {
+            error_.clear();
+        }
+
+        if (is_done() && !all_wanted_files_in(path))
+        {
+            // The completion target changed (for example, to a directory with
+            // enough free space) but the data is still in the staging
+            // directory. Re-evaluate the completion move and the done script:
+            // without this the torrent stays "finished" forever and the script
+            // never runs.
+            session->enqueueDoneAction(id());
+        }
     }
 }
 
