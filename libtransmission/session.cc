@@ -1102,6 +1102,23 @@ void tr_session::enqueueDoneAction(tr_torrent_id_t const tor_id)
 {
     TR_ASSERT(am_in_session_thread());
 
+    // A completed torrent whose wanted data still lives outside its download
+    // directory is awaiting the completion move: either it is waiting for free
+    // space, or it is queued behind another torrent's move or done script.
+    // Report it as "pending move" for the whole wait instead of letting it look
+    // like an ordinary seeding or stopped torrent.
+    if (auto* const tor = torrents().get(tor_id);
+        tor != nullptr && tor->is_done() && !tor->is_pending_move() && !tor->all_wanted_files_in(tor->download_dir().sv()))
+    {
+        auto source = std::string{ tor->current_dir().sv() };
+        if (!std::empty(tor->incomplete_dir()) && tor->has_wanted_files_in(tor->incomplete_dir().sv()))
+        {
+            source = std::string{ tor->incomplete_dir().sv() };
+        }
+
+        tor->set_pending_move(true, tor->move_need_bytes(source));
+    }
+
     if (done_action_queued_.insert(tor_id).second)
     {
         done_action_queue_.push_back(tor_id);

@@ -435,11 +435,11 @@ Files are returned in the order they are laid out in the torrent. References to 
 | 5 | Torrent is queued to seed
 | 6 | Torrent is seeding
 | 7 | Torrent is paused because of insufficient free space
-| 8 | Torrent is waiting for free space to move data to the download directory
+| 8 | Torrent is waiting to move data to the download directory: either for free space or for its turn in the completion queue |
 | 9 | Torrent is running a torrent-done or script-runner script
 | 10 | Torrent is moving data to the download directory
 
-Clients that do not support the extended statuses receive legacy values: `7` is reported as `0` (stopped), and `8`, `9`, and `10` are reported as `4` (downloading). Status `8` is reported while a completed torrent is waiting for space, status `10` while its data is being moved, and status `9` while its done script is running, so legacy clients do not treat it as finished and do not start importing its files before post-processing completes; `isFinished` is false during this period. To receive `7`, `8`, `9`, and `10`, send `X-Transmission-Client-Features: status/v2` in the request headers. The server advertises this capability as `status/v2` in `fork_features`.
+Clients that do not support the extended statuses receive legacy values: `7` is reported as `0` (stopped), and `8`, `9`, and `10` are reported as `4` (downloading). Status `8` is reported while a completed torrent is waiting for space or for its turn in the completion queue, status `10` while its data is being moved, and status `9` while its done script is running, so legacy clients do not treat it as finished and do not start importing its files before post-processing completes; `isFinished` is false during this period. To receive `7`, `8`, `9`, and `10`, send `X-Transmission-Client-Features: status/v2` in the request headers. The server advertises this capability as `status/v2` in `fork_features`.
 
 `trackers`: array of objects, each containing:
 
