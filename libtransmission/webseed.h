@@ -32,4 +32,7 @@ public:
         void* callback_data);
 
     [[nodiscard]] virtual tr_webseed_view get_view() const = 0;
+
+    virtual void pause_for_data_lock() = 0;
+    virtual void resume_after_data_lock() = 0;
 };

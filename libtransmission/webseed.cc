@@ -250,6 +250,39 @@ public:
         tasks.clear();
     }
 
+    void pause_for_data_lock() override
+    {
+        if (paused_for_data_lock_)
+        {
+            return;
+        }
+
+        paused_for_data_lock_ = true;
+
+        if (!is_banned_)
+        {
+            stop();
+        }
+
+        active_requests.set_has_none();
+        connection_limiter = ConnectionLimiter{};
+    }
+
+    void resume_after_data_lock() override
+    {
+        if (!paused_for_data_lock_)
+        {
+            return;
+        }
+
+        paused_for_data_lock_ = false;
+
+        if (!is_banned_)
+        {
+            idle_timer_->start_repeating(IdleTimerInterval);
+        }
+    }
+
     void ban() override
     {
         is_banned_ = true;
@@ -279,7 +312,7 @@ public:
 
     void request_blocks(tr_block_span_t const* block_spans, size_t n_spans) override
     {
-        if (is_banned_ || !tor.is_running() || tor.is_done())
+        if (is_banned_ || paused_for_data_lock_ || tor.is_data_locked() || !tor.is_running() || tor.is_done())
         {
             return;
         }
@@ -297,7 +330,7 @@ public:
 
     void on_idle()
     {
-        if (is_banned_)
+        if (is_banned_ || paused_for_data_lock_ || tor.is_data_locked())
         {
             return;
         }
@@ -327,7 +360,7 @@ public:
             return {};
         }
 
-        if (!tor.is_running() || tor.is_done())
+        if (paused_for_data_lock_ || tor.is_data_locked() || !tor.is_running() || tor.is_done())
         {
             return {};
         }
@@ -366,6 +399,7 @@ private:
     void* const callback_data_;
 
     bool is_banned_ = false;
+    bool paused_for_data_lock_ = false;
 };
 
 // ---

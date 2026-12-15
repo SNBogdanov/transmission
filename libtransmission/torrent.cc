@@ -2320,6 +2320,20 @@ void tr_torrent::lock_data()
     // Make sure the external script can move the files: no descriptor may
     // remain open while the lock is held.
     session->local_data.close_torrent_sync(id());
+
+    // The daemon cannot read or write the data while the script owns it, so
+    // pause peer and webseed traffic instead of downloading blocks that will
+    // only be rejected.
+    auto* const session_ptr = session;
+    auto const tor_id = id();
+    session->run_in_session_thread(
+        [session_ptr, tor_id]()
+        {
+            if (auto* const tor = session_ptr->torrents().get(tor_id); tor != nullptr && tor->is_data_locked())
+            {
+                tr_peerMgrTorrentDataLockChanged(tor, true);
+            }
+        });
 }
 
 void tr_torrent::unlock_data()
@@ -2334,6 +2348,17 @@ void tr_torrent::unlock_data()
     // If the script moved or removed the data without removing the torrent,
     // surface that as a local error instead of silently re-downloading it.
     static_cast<void>(set_local_error_if_files_disappeared(this));
+
+    auto* const session_ptr = session;
+    auto const tor_id = id();
+    session->run_in_session_thread(
+        [session_ptr, tor_id]()
+        {
+            if (auto* const tor = session_ptr->torrents().get(tor_id); tor != nullptr && !tor->is_data_locked())
+            {
+                tr_peerMgrTorrentDataLockChanged(tor, false);
+            }
+        });
 }
 
 // ---

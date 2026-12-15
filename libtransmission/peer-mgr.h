@@ -739,6 +739,9 @@ enum : uint8_t
 
 void tr_peerMgrAddTorrent(tr_peerMgr* manager, struct tr_torrent* tor);
 
+// Stop/restart peer and webseed traffic when a script locks the torrent data.
+void tr_peerMgrTorrentDataLockChanged(tr_torrent* tor, bool locked);
+
 // A block was written to disk by a peer that has since disconnected, so its
 // GotBlock event can no longer be delivered through that peer. Let the swarm
 // drop the block from the wishlist before crediting it to the torrent;

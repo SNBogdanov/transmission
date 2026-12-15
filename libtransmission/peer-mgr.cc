@@ -749,6 +749,7 @@ public:
     uint8_t optimistic_unchoke_time_scaler = 0;
 
     bool is_running = false;
+    bool paused_for_data_lock_ = false;
 
     tr_peerMgr* const manager;
 
@@ -830,6 +831,18 @@ public:
         }
     }
 
+    void on_data_lock_changed(bool const locked)
+    {
+        if (locked)
+        {
+            pause_for_data_lock();
+        }
+        else
+        {
+            resume_after_data_lock();
+        }
+    }
+
 private:
     void ban_address(tr_address const& address)
     {
@@ -855,6 +868,52 @@ private:
         for (auto& [sockaddr, peer_info] : connectable_pool)
         {
             peer_info->destroy_handshake();
+        }
+    }
+
+    void pause_for_data_lock()
+    {
+        auto const lock = unique_lock();
+
+        if (paused_for_data_lock_ || !is_running)
+        {
+            return;
+        }
+
+        paused_for_data_lock_ = true;
+
+        for (auto& webseed : webseeds)
+        {
+            webseed->pause_for_data_lock();
+        }
+
+        stop();
+    }
+
+    void resume_after_data_lock()
+    {
+        auto const lock = unique_lock();
+
+        if (!paused_for_data_lock_)
+        {
+            return;
+        }
+
+        paused_for_data_lock_ = false;
+
+        if (!tor->is_running())
+        {
+            return;
+        }
+
+        for (auto& webseed : webseeds)
+        {
+            webseed->resume_after_data_lock();
+        }
+
+        if (!is_running)
+        {
+            on_torrent_started();
         }
     }
 
@@ -1344,6 +1403,12 @@ std::vector<tr_block_span_t> tr_peerMgrGetNextRequests(tr_torrent* torrent, tr_p
     // backpressured; otherwise peers keep sending data that is rejected and
     // immediately has to be downloaded again.
     if (torrent->is_write_backpressured())
+    {
+        return {};
+    }
+
+    // A script currently owns the data and the swarm is being paused.
+    if (torrent->is_data_locked())
     {
         return {};
     }
@@ -1984,13 +2049,29 @@ std::vector<tr_pex> tr_peerMgrGetPeers(tr_torrent const* tor, uint8_t address_ty
 void tr_swarm::on_torrent_started()
 {
     auto const lock = unique_lock();
+
+    if (tor->is_data_locked())
+    {
+        paused_for_data_lock_ = true;
+        for (auto& webseed : webseeds)
+        {
+            webseed->pause_for_data_lock();
+        }
+        return;
+    }
+
     is_running = true;
+    for (auto& webseed : webseeds)
+    {
+        webseed->resume_after_data_lock();
+    }
     manager->rechokeSoon();
     wishlist_controller = std::make_unique<WishlistController>(*this);
 }
 
 void tr_swarm::on_torrent_stopped()
 {
+    paused_for_data_lock_ = false;
     stop();
 }
 
@@ -2001,6 +2082,16 @@ void tr_peerMgrAddTorrent(tr_peerMgr* manager, tr_torrent* tor)
     TR_ASSERT(tor->swarm == nullptr);
 
     tor->swarm = new tr_swarm{ manager, tor };
+}
+
+void tr_peerMgrTorrentDataLockChanged(tr_torrent* tor, bool const locked)
+{
+    TR_ASSERT(tr_isTorrent(tor));
+
+    if (auto* const swarm = tor->swarm; swarm != nullptr)
+    {
+        swarm->on_data_lock_changed(locked);
+    }
 }
 
 int8_t tr_peerMgrPieceAvailability(tr_torrent const* tor, tr_piece_index_t piece)
