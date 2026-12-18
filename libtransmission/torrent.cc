@@ -939,6 +939,11 @@ void tr_torrent::start_in_session_thread()
     TR_ASSERT(session->am_in_session_thread());
     auto const lock = unique_lock();
 
+    if (!is_done())
+    {
+        static_cast<void>(prefer_incomplete_dir_for_space());
+    }
+
     // Don't let downloading push a directory below its minimum free space.
     if (!is_done() && session->wouldViolateMinFreeSpace(this))
     {
@@ -3472,6 +3477,31 @@ void tr_torrent::set_incomplete_dir(std::string_view const dir, bool const move_
                     }
                 });
         });
+}
+
+bool tr_torrent::prefer_incomplete_dir_for_space()
+{
+    if (is_done() || std::empty(incomplete_dir()) || current_dir() == incomplete_dir() || current_dir() != download_dir())
+    {
+        return false;
+    }
+
+    if (!session->wouldViolateMinFreeSpaceIn(this, download_dir().sv()) ||
+        session->wouldViolateMinFreeSpaceIn(this, incomplete_dir().sv()))
+    {
+        return false;
+    }
+
+    tr_logAddInfoTor(
+        this,
+        fmt::format(
+            "Download dir '{}' is below its free-space floor; downloading incomplete data to '{}'",
+            download_dir().sv(),
+            incomplete_dir().sv()));
+    current_dir_ = incomplete_dir();
+    set_dirty();
+    mark_changed();
+    return true;
 }
 
 // decide whether we should be looking for files in downloadDir or incompleteDir

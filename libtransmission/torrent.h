@@ -770,6 +770,11 @@ struct tr_torrent
 
     void refresh_current_dir();
 
+    // Use the incomplete directory for newly created files when the download
+    // directory is below its free-space floor and the incomplete directory is
+    // not.
+    bool prefer_incomplete_dir_for_space();
+
     [[nodiscard]] constexpr auto id() const noexcept
     {
         return unique_id_;

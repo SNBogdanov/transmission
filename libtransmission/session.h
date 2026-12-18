@@ -700,6 +700,7 @@ public:
     [[nodiscard]] uint64_t freeSpaceFor(std::string_view dir) const;
 
     [[nodiscard]] bool wouldViolateMinFreeSpace(tr_torrent const* tor) const;
+    [[nodiscard]] bool wouldViolateMinFreeSpaceIn(tr_torrent const* tor, std::string_view dir) const;
 
     struct MoveDirInfo
     {

@@ -811,7 +811,11 @@ uint64_t tr_session::freeSpaceFor(std::string_view const dir) const
 
 bool tr_session::wouldViolateMinFreeSpace(tr_torrent const* const tor) const
 {
-    auto const dir = tor->current_dir().sv();
+    return wouldViolateMinFreeSpaceIn(tor, tor->current_dir().sv());
+}
+
+bool tr_session::wouldViolateMinFreeSpaceIn(tr_torrent const* const tor, std::string_view const dir) const
+{
     if (auto const limit = minFreeSpaceFor(dir); limit)
     {
         if (freeSpaceFor(dir) > *limit)
@@ -1054,6 +1058,7 @@ void tr_session::updateFreeSpaceLimits()
             continue;
         }
 
+        static_cast<void>(tor->prefer_incomplete_dir_for_space());
         auto const& info = dir_info(tor->current_dir().sv());
         if (info.limit && info.free <= *info.limit)
         {
